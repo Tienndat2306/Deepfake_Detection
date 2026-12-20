@@ -229,7 +229,11 @@ python app.py
 
 Open `http://127.0.0.1:5000` in your browser to upload a video (with **Fast Scan** 1-clip or **Deep Scan** 3-clip multi-clip averaging), inspect Real/Fake probabilities, per-clip breakdown, interactive keyframe seeking with **Grad-CAM Focus Maps**, or manage past analyses with auto-cleanup in `/archive`.
 
+#### Dashboard & Focus Map
 ![Web Demo Dashboard](docs/images/dashboard.png)
+
+#### Analysis Archive & Storage Monitor
+![Analysis Archive](docs/images/archive.png)
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
