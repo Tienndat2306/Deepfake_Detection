@@ -30,6 +30,7 @@ ipython>=8.0
 ipykernel>=6.29
 jupyterlab>=4.2
 
-# Web demo
+# Web demo & WSGI server
 Flask>=3.0
 Werkzeug>=3.0
+gunicorn>=22.0; platform_system != "Windows"

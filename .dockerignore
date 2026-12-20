@@ -1,0 +1,39 @@
+# Git & VCS
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# Virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Heavy local datasets, checkpoints, runtime uploads, and non-runtime assets
+# Mount checkpoints at runtime: docker run -v ./checkpoints:/app/checkpoints ...
+dataset/
+checkpoints/*.pth
+checkpoints/*.pt
+app/static/uploads/*
+!app/static/uploads/.gitkeep
+notebooks/
+docs/
+reports/
+runs/
+outputs/
+logs/
+tests/
+scripts/
+
+# Local secrets & OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

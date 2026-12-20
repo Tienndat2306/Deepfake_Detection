@@ -27,7 +27,15 @@ def _get_service():
     if _service is None:
         from .inference import DeepfakeInferenceService
 
-        _service = DeepfakeInferenceService(root_dir=ROOT_DIR)
+        ckpt_cfg = current_app.config.get("CHECKPOINT_PATH")
+        device_cfg = current_app.config.get("DEVICE")
+        threshold_cfg = float(current_app.config.get("DECISION_THRESHOLD", 0.527))
+        _service = DeepfakeInferenceService(
+            root_dir=ROOT_DIR,
+            checkpoint_path=Path(ckpt_cfg) if ckpt_cfg else None,
+            device=device_cfg,
+            threshold=threshold_cfg,
+        )
     return _service
 
 
@@ -292,6 +300,7 @@ def health():
             "device": str(service.device),
             "config": str(service.config_path),
             "model_loaded": service.model is not None,
+            "threshold": round(float(current_app.config.get("DECISION_THRESHOLD", 0.527)), 6),
             "scan_modes": sorted(VALID_SCAN_MODES),
         }
     )

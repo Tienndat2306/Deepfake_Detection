@@ -427,3 +427,19 @@ def test_gradcam_generation_and_overlay_cpu() -> None:
     overlay = render_gradcam_overlay(dummy_face, cams_fake[0])
     assert overlay.shape == dummy_face.shape
     assert overlay.dtype == np.uint8
+
+
+def test_app_env_configuration_and_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DECISION_THRESHOLD", "0.61")
+    monkeypatch.setenv("ARCHIVE_MAX_SESSIONS", "15")
+    monkeypatch.setenv("ARCHIVE_MAX_MB", "250")
+
+    flask_app = create_app()
+    assert flask_app.config["DECISION_THRESHOLD"] == pytest.approx(0.61)
+    assert flask_app.config["ARCHIVE_MAX_SESSIONS"] == 15
+    assert flask_app.config["ARCHIVE_MAX_BYTES"] == 250 * 1024 * 1024
+
+    client = flask_app.test_client()
+    health = client.get("/api/health").get_json()
+    assert health["ok"] is True
+    assert health["threshold"] == pytest.approx(0.61)

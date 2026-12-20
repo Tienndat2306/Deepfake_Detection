@@ -54,11 +54,13 @@ class DeepfakeInferenceService:
         config_path: Path | None = None,
         checkpoint_path: Path | None = None,
         device: str | None = None,
+        threshold: float = 0.527,
     ) -> None:
         self.root_dir = root_dir.resolve()
         self.config_path = config_path or (self.root_dir / "configs" / "train_config.yaml")
         self.checkpoint_arg = str(checkpoint_path) if checkpoint_path else None
         self.device = self._resolve_device(device)
+        self.threshold = float(threshold)
         self.config = self._load_config(self.config_path)
         self.model: DeepfakeDetector | None = None
         self.face_detector: FaceDetector | None = None
@@ -192,11 +194,13 @@ class DeepfakeInferenceService:
         output_dir: Path,
         scan_mode: str = "fast",
         original_filename: str | None = None,
+        threshold: float | None = None,
     ) -> dict[str, Any]:
         started = time.time()
         mode = self.normalize_scan_mode(scan_mode)
         mode_cfg = SCAN_MODES[mode]
         num_clips = int(mode_cfg["num_clips"])
+        effective_threshold = self.threshold if threshold is None else float(threshold)
         output_dir.mkdir(parents=True, exist_ok=True)
 
         model = self._load_model()
@@ -263,7 +267,7 @@ class DeepfakeInferenceService:
             ]
 
         fake_probability = float(np.mean(clip_probs))
-        verdict = "Fake" if fake_probability >= 0.5 else "Real"
+        verdict = "Fake" if fake_probability >= effective_threshold else "Real"
         confidence = fake_probability if verdict == "Fake" else 1.0 - fake_probability
 
         # Save up to 10 representative face thumbnails + Grad-CAM focus overlays
@@ -320,7 +324,7 @@ class DeepfakeInferenceService:
             "fake_probability": round(fake_probability, 6),
             "real_probability": round(1.0 - fake_probability, 6),
             "confidence": round(confidence, 6),
-            "threshold": 0.5,
+            "threshold": round(effective_threshold, 6),
             "video_url": "",
             "keyframes": keyframes,
             "metadata": {

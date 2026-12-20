@@ -92,7 +92,10 @@ Deepfake_Detection/
 ├── scripts/                 # Dataset audit/cleanup, stratified resplit, and leakage check utilities
 ├── tests/                   # Automated smoke tests (configs, metrics, model forward, Flask API)
 ├── training/                # Focal loss, Trainer loop, and CLI training entrypoint
-├── app.py                   # Flask application entrypoint
+├── app.py                   # Flask/WSGI application entrypoint
+├── Dockerfile               # Production container image (gunicorn, CPU/CUDA ready)
+├── .dockerignore            # Docker build context exclusions
+├── .env.example             # Environment variable reference
 ├── pyproject.toml           # Project metadata, pytest, and ruff configuration
 ├── requirements.txt         # Python dependencies
 └── LICENSE
@@ -237,7 +240,21 @@ Open `http://127.0.0.1:5000` in your browser to upload a video (with **Fast Scan
 | `/api/sessions` | `GET` / `DELETE` | List/filter saved analysis sessions (with storage stats) or clear all history |
 | `/api/session/<session_id>` | `GET` / `DELETE` | Load or delete a specific analysis session and its uploaded video |
 
-### 6. Run Tests
+### 6. Run with Docker (Production / Hugging Face Spaces)
+
+Build and run the containerized web app with `gunicorn`, mounting your local `checkpoints/` directory:
+
+```bash
+docker build -t deepfake-lab .
+docker run -p 7860:7860 \
+  -v "$(pwd)/checkpoints:/app/checkpoints:ro" \
+  -e DECISION_THRESHOLD=0.527 \
+  deepfake-lab
+```
+
+Then open `http://127.0.0.1:7860`. See [.env.example](.env.example) for all supported environment variables (`HOST`, `PORT`, `FLASK_DEBUG`, `CHECKPOINT_PATH`, `DEVICE`, `DECISION_THRESHOLD`, `ARCHIVE_MAX_SESSIONS`, `ARCHIVE_MAX_MB`).
+
+### 7. Run Tests
 
 ```bash
 pytest
