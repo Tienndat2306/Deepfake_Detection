@@ -97,7 +97,30 @@ def _normalize_session_payload(result_path: Path, raw: dict[str, Any]) -> dict[s
     return normalized
 
 
-def _session_summary(payload: dict[str, Any]) -> dict[str, Any]:
+def _session_size_bytes(upload_dir: Path, session_id: str) -> int:
+    """Calculate total disk usage (video + keyframes + metadata) for one session."""
+    total = 0
+    session_dir = _safe_session_dir(upload_dir, session_id)
+    if session_dir is not None and session_dir.is_dir():
+        for child in session_dir.rglob("*"):
+            if child.is_file():
+                try:
+                    total += child.stat().st_size
+                except OSError:
+                    continue
+
+    prefix = f"{session_id}_"
+    if upload_dir.exists():
+        for entry in upload_dir.iterdir():
+            if entry.is_file() and entry.name.startswith(prefix):
+                try:
+                    total += entry.stat().st_size
+                except OSError:
+                    continue
+    return total
+
+
+def _session_summary(payload: dict[str, Any], size_bytes: int = 0) -> dict[str, Any]:
     meta = payload.get("metadata") or {}
     keyframes = payload.get("keyframes") or []
     thumbnail_url = keyframes[0].get("thumbnail_url", "") if keyframes else ""
@@ -121,6 +144,7 @@ def _session_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "elapsed_seconds": meta.get("elapsed_seconds"),
         "device": meta.get("device", ""),
         "keyframe_count": len(keyframes),
+        "size_bytes": int(size_bytes),
     }
 
 
@@ -142,7 +166,8 @@ def _list_all_sessions(upload_dir: Path) -> list[dict[str, Any]]:
             if not isinstance(raw, dict):
                 continue
             payload = _normalize_session_payload(result_path, raw)
-            summary = _session_summary(payload)
+            size_bytes = _session_size_bytes(upload_dir, payload["session_id"])
+            summary = _session_summary(payload, size_bytes=size_bytes)
             try:
                 sort_ts = datetime.fromisoformat(summary["created_at"]).timestamp()
             except ValueError:
@@ -153,6 +178,44 @@ def _list_all_sessions(upload_dir: Path) -> list[dict[str, Any]]:
 
     items.sort(key=lambda pair: pair[0], reverse=True)
     return [summary for _ts, summary in items]
+
+
+def _enforce_archive_limits(
+    upload_dir: Path,
+    max_sessions: int,
+    max_bytes: int,
+    keep_session_id: str | None = None,
+) -> int:
+    """Prune oldest sessions when count or total storage exceeds configured limits."""
+    sessions = _list_all_sessions(upload_dir)
+    if not sessions:
+        return 0
+
+    kept: list[dict[str, Any]] = []
+    to_delete: list[dict[str, Any]] = []
+    running_bytes = 0
+
+    for item in sessions:
+        sid = item["session_id"]
+        item_size = int(item.get("size_bytes", 0))
+        if keep_session_id and sid == keep_session_id:
+            kept.append(item)
+            running_bytes += item_size
+            continue
+
+        exceeds_count = max_sessions > 0 and len(kept) >= max_sessions
+        exceeds_bytes = max_bytes > 0 and (running_bytes + item_size) > max_bytes
+        if exceeds_count or exceeds_bytes:
+            to_delete.append(item)
+        else:
+            kept.append(item)
+            running_bytes += item_size
+
+    pruned = 0
+    for item in to_delete:
+        if _delete_session_files(upload_dir, item["session_id"]):
+            pruned += 1
+    return pruned
 
 
 def _delete_session_files(upload_dir: Path, session_id: str) -> bool:
@@ -271,6 +334,15 @@ def analyze():
     result["video_url"] = f"/static/uploads/{stored_name}"
     with (session_dir / "result.json").open("w", encoding="utf-8") as f:
         json.dump(result, f, indent=2, ensure_ascii=False)
+
+    max_sessions = int(current_app.config.get("ARCHIVE_MAX_SESSIONS", 30))
+    max_bytes = int(current_app.config.get("ARCHIVE_MAX_BYTES", 500 * 1024 * 1024))
+    _enforce_archive_limits(
+        upload_dir=upload_dir,
+        max_sessions=max_sessions,
+        max_bytes=max_bytes,
+        keep_session_id=session_id,
+    )
     return jsonify({"ok": True, "result": result})
 
 
@@ -297,6 +369,9 @@ def list_sessions():
 
     fake_count = sum(1 for s in all_sessions if s["verdict"].lower() == "fake")
     real_count = sum(1 for s in all_sessions if s["verdict"].lower() == "real")
+    total_bytes = sum(int(s.get("size_bytes", 0)) for s in all_sessions)
+    max_sessions = int(current_app.config.get("ARCHIVE_MAX_SESSIONS", 30))
+    max_bytes = int(current_app.config.get("ARCHIVE_MAX_BYTES", 500 * 1024 * 1024))
     return jsonify(
         {
             "ok": True,
@@ -305,6 +380,9 @@ def list_sessions():
                 "fake_count": fake_count,
                 "real_count": real_count,
                 "filtered_count": len(filtered),
+                "total_bytes": total_bytes,
+                "max_bytes": max_bytes,
+                "max_sessions": max_sessions,
             },
             "sessions": filtered,
         }

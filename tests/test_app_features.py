@@ -150,13 +150,20 @@ def test_pages_and_archive_crud_lifecycle(tmp_path: Path) -> None:
     assert arch.status_code == 200
     assert b"Analysis Archive" in arch.data
 
-    # List all sessions + stats
+    # List all sessions + stats (including storage stats)
     res = client.get("/api/sessions")
     assert res.status_code == 200
     data = res.get_json()
     assert data["ok"] is True
-    assert data["stats"] == {"total": 2, "fake_count": 1, "real_count": 1, "filtered_count": 2}
+    assert data["stats"]["total"] == 2
+    assert data["stats"]["fake_count"] == 1
+    assert data["stats"]["real_count"] == 1
+    assert data["stats"]["filtered_count"] == 2
+    assert data["stats"]["total_bytes"] > 0
+    assert data["stats"]["max_sessions"] == 30
+    assert data["stats"]["max_bytes"] == 500 * 1024 * 1024
     assert len(data["sessions"]) == 2
+    assert all(s["size_bytes"] > 0 for s in data["sessions"])
 
     # Filters: verdict, mode, search query
     res_fake = client.get("/api/sessions?verdict=Fake&mode=deep")
@@ -271,3 +278,106 @@ def test_analyze_endpoint_forwards_scan_mode(
     listed = client.get("/api/sessions").get_json()
     assert listed["stats"]["total"] == 1
     assert listed["sessions"][0]["scan_mode"] == "deep"
+
+
+def test_archive_auto_cleanup_by_count_and_storage_quota(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.routes as routes_mod
+
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir()
+    (upload_dir / ".gitkeep").write_text("", encoding="utf-8")
+
+    # Seed 2 older sessions with distinct timestamps
+    _seed_session(
+        upload_dir,
+        session_id="old000000001",
+        filename="oldest.mp4",
+        verdict="Real",
+        fake_prob=0.1,
+        created_at="2026-12-20T09:00:00",
+    )
+    _seed_session(
+        upload_dir,
+        session_id="mid000000002",
+        filename="middle.mp4",
+        verdict="Fake",
+        fake_prob=0.9,
+        created_at="2026-12-20T10:00:00",
+    )
+
+    class StubService:
+        device = "cpu"
+        config_path = Path("configs/train_config.yaml")
+        model = None
+
+        def analyze_video(
+            self,
+            video_path: Path,
+            output_dir: Path,
+            scan_mode: str = "fast",
+            original_filename: str | None = None,
+        ) -> dict[str, Any]:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            return {
+                "session_id": output_dir.name,
+                "created_at": "2026-12-20T12:00:00",
+                "scan_mode": scan_mode,
+                "scan_mode_label": "Fast Scan",
+                "num_clips": 1,
+                "clip_probabilities": [0.2],
+                "verdict": "Real",
+                "fake_probability": 0.2,
+                "real_probability": 0.8,
+                "confidence": 0.8,
+                "threshold": 0.5,
+                "video_url": "",
+                "keyframes": [],
+                "metadata": {
+                    "original_filename": original_filename or video_path.name,
+                    "filename": video_path.name,
+                    "scan_mode": scan_mode,
+                    "num_clips": 1,
+                },
+            }
+
+    monkeypatch.setattr(routes_mod, "_get_service", lambda: StubService())
+
+    # 1) Count limit = 2: analyzing a 3rd video prunes the oldest session
+    flask_app = create_app()
+    flask_app.config.update(
+        TESTING=True,
+        UPLOAD_FOLDER=str(upload_dir),
+        ARCHIVE_MAX_SESSIONS=2,
+        ARCHIVE_MAX_BYTES=500 * 1024 * 1024,
+    )
+    client = flask_app.test_client()
+
+    res = client.post(
+        "/api/analyze",
+        data={"video": (io.BytesIO(b"x" * 2048), "newest.mp4"), "scan_mode": "fast"},
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 200
+    newest_id = res.get_json()["result"]["session_id"]
+
+    remaining_ids = {s["session_id"] for s in client.get("/api/sessions").get_json()["sessions"]}
+    assert remaining_ids == {"mid000000002", newest_id}
+    assert not (upload_dir / "old000000001").exists()
+    assert not (upload_dir / "old000000001_oldest.mp4").exists()
+    assert (upload_dir / ".gitkeep").exists()
+
+    # 2) Byte quota limit: tiny max_bytes prunes older sessions while keeping the newly uploaded one
+    flask_app.config.update(ARCHIVE_MAX_SESSIONS=30, ARCHIVE_MAX_BYTES=4000)
+    res2 = client.post(
+        "/api/analyze",
+        data={"video": (io.BytesIO(b"y" * 3500), "large_new.mp4"), "scan_mode": "fast"},
+        content_type="multipart/form-data",
+    )
+    assert res2.status_code == 200
+    newest_id_2 = res2.get_json()["result"]["session_id"]
+
+    after = client.get("/api/sessions").get_json()
+    assert [s["session_id"] for s in after["sessions"]] == [newest_id_2]
+    assert (upload_dir / ".gitkeep").exists()

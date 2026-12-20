@@ -20,6 +20,7 @@
         <div class="stat-card">
             <small>Total Analyzed</small>
             <strong id="stat-total">0</strong>
+            <span id="stat-total-limit" class="stat-sub">Keeps up to 30 recent</span>
         </div>
         <div class="stat-card stat-fake">
             <small>Flagged as Deepfake</small>
@@ -28,6 +29,14 @@
         <div class="stat-card stat-real">
             <small>Verified Authentic</small>
             <strong id="stat-real">0</strong>
+        </div>
+        <div class="stat-card stat-storage">
+            <small>Storage Used</small>
+            <strong id="stat-storage">0 MB</strong>
+            <div class="storage-bar" aria-hidden="true">
+                <span id="storage-bar-fill"></span>
+            </div>
+            <span id="stat-storage-limit" class="stat-sub">Limit 500 MB &middot; Auto-cleanup</span>
         </div>
     </div>
 

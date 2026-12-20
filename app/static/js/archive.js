@@ -7,10 +7,23 @@ const refreshButton = document.getElementById("refresh-archive");
 const clearAllButton = document.getElementById("clear-all-button");
 
 const statTotal = document.getElementById("stat-total");
+const statTotalLimit = document.getElementById("stat-total-limit");
 const statFake = document.getElementById("stat-fake");
 const statReal = document.getElementById("stat-real");
+const statStorage = document.getElementById("stat-storage");
+const statStorageLimit = document.getElementById("stat-storage-limit");
+const storageBarFill = document.getElementById("storage-bar-fill");
 
 let searchTimer = null;
+
+function formatBytes(bytes) {
+    const val = Number(bytes || 0);
+    if (val <= 0) return "0 MB";
+    const units = ["B", "KB", "MB", "GB"];
+    const idx = Math.min(Math.floor(Math.log(val) / Math.log(1024)), units.length - 1);
+    const decimals = idx <= 1 ? 0 : idx === 2 ? 1 : 2;
+    return `${(val / Math.pow(1024, idx)).toFixed(decimals)} ${units[idx]}`;
+}
 
 function showArchiveError(message) {
     if (!archiveToast) return;
@@ -84,10 +97,27 @@ async function deleteSession(sessionId, filename) {
 }
 
 function renderSessions(sessions, stats) {
-    if (statTotal) statTotal.textContent = String(stats.total ?? 0);
+    const total = Number(stats.total ?? 0);
+    const maxSessions = Number(stats.max_sessions ?? 30);
+    const totalBytes = Number(stats.total_bytes ?? 0);
+    const maxBytes = Number(stats.max_bytes ?? 500 * 1024 * 1024);
+
+    if (statTotal) statTotal.textContent = String(total);
+    if (statTotalLimit) statTotalLimit.textContent = `Keeps up to ${maxSessions} recent`;
     if (statFake) statFake.textContent = String(stats.fake_count ?? 0);
     if (statReal) statReal.textContent = String(stats.real_count ?? 0);
-    if (clearAllButton) clearAllButton.disabled = (stats.total ?? 0) === 0;
+
+    if (statStorage) statStorage.textContent = formatBytes(totalBytes);
+    if (statStorageLimit) {
+        const pct = maxBytes > 0 ? Math.min(100, Math.round((totalBytes / maxBytes) * 100)) : 0;
+        statStorageLimit.textContent = `${pct}% of ${formatBytes(maxBytes)} · Auto-cleanup`;
+        if (storageBarFill) {
+            storageBarFill.style.width = `${pct}%`;
+            storageBarFill.className = pct >= 90 ? "is-high" : pct >= 75 ? "is-warn" : "";
+        }
+    }
+
+    if (clearAllButton) clearAllButton.disabled = total === 0;
 
     if (!archiveList) return;
     archiveList.innerHTML = "";
@@ -150,6 +180,7 @@ function renderSessions(sessions, stats) {
             formatDate(session.created_at),
             session.duration_seconds ? `${Number(session.duration_seconds).toFixed(1)} s` : null,
             session.width && session.height ? `${session.width} × ${session.height}` : null,
+            session.size_bytes ? formatBytes(session.size_bytes) : null,
             session.elapsed_seconds != null ? `Analyzed in ${Number(session.elapsed_seconds).toFixed(2)} s` : null,
         ].filter(Boolean);
         metaRow.textContent = parts.join("  ·  ");
