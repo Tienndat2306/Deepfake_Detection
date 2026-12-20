@@ -191,11 +191,19 @@ def _enforce_archive_limits(
     if not sessions:
         return 0
 
+    # Always evaluate the protected session first so its slot & size are reserved.
+    if keep_session_id:
+        pinned = [s for s in sessions if s["session_id"] == keep_session_id]
+        others = [s for s in sessions if s["session_id"] != keep_session_id]
+        ordered = pinned + others
+    else:
+        ordered = sessions
+
     kept: list[dict[str, Any]] = []
     to_delete: list[dict[str, Any]] = []
     running_bytes = 0
 
-    for item in sessions:
+    for item in ordered:
         sid = item["session_id"]
         item_size = int(item.get("size_bytes", 0))
         if keep_session_id and sid == keep_session_id:
@@ -254,12 +262,14 @@ def _default_context(active_page: str = "dashboard", default_scan_mode: str = "f
 @bp.route("/")
 @bp.route("/dashboard")
 def dashboard():
-    return render_template("index.html", **_default_context("dashboard", "fast"))
+    requested_mode = (request.args.get("mode") or "fast").strip().lower()
+    mode = requested_mode if requested_mode in VALID_SCAN_MODES else "fast"
+    return render_template("index.html", **_default_context("dashboard", mode))
 
 
 @bp.route("/deepscan")
 def deepscan():
-    return render_template("index.html", **_default_context("deepscan", "deep"))
+    return redirect(url_for("web.dashboard", mode="deep"))
 
 
 @bp.route("/archive")

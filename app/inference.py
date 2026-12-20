@@ -17,6 +17,7 @@ import yaml
 
 from data.augmentation import get_val_clip_transform
 from evaluation.evaluate import infer_feat_dim, resolve_checkpoint_path
+from inference.gradcam import compute_clip_gradcam, render_gradcam_overlay
 from models.deepfake_model import DeepfakeDetector
 from preprocess.face_detector import FaceDetector
 from preprocess.video_utils import get_video_info, read_frames_by_indices, sample_frame_indices
@@ -265,19 +266,41 @@ class DeepfakeInferenceService:
         verdict = "Fake" if fake_probability >= 0.5 else "Real"
         confidence = fake_probability if verdict == "Fake" else 1.0 - fake_probability
 
-        # Save up to 10 representative face thumbnails spanning the whole video
+        # Save up to 10 representative face thumbnails + Grad-CAM focus overlays
         keyframe_indices = self._select_representative_indices(len(detected_records), max_items=10)
+        selected_records = [detected_records[rec_idx] for rec_idx in keyframe_indices]
+
+        gradcam_maps: list[np.ndarray] | None = None
+        try:
+            keyframe_crops = [rec["crop"] for rec in selected_records]
+            keyframe_clip = transform(keyframe_crops).unsqueeze(0).to(self.device, non_blocking=True)
+            gradcam_maps = compute_clip_gradcam(
+                model=model,
+                clip_tensor=keyframe_clip,
+                target_class="fake" if verdict == "Fake" else "real",
+            )
+        except Exception:
+            gradcam_maps = None
+
         keyframes: list[dict[str, Any]] = []
-        for idx_pos, rec_idx in enumerate(keyframe_indices, start=1):
-            rec = detected_records[rec_idx]
+        for idx_pos, rec in enumerate(selected_records, start=1):
             thumb_name = f"frame_{idx_pos:03d}_{rec['frame_number']:06d}.jpg"
             thumb_path = output_dir / thumb_name
             cv2.imwrite(str(thumb_path), rec["crop"])
+
+            heatmap_url = ""
+            if gradcam_maps is not None and (idx_pos - 1) < len(gradcam_maps):
+                overlay = render_gradcam_overlay(rec["crop"], gradcam_maps[idx_pos - 1])
+                heatmap_name = f"heatmap_{idx_pos:03d}_{rec['frame_number']:06d}.jpg"
+                cv2.imwrite(str(output_dir / heatmap_name), overlay)
+                heatmap_url = f"/static/uploads/{output_dir.name}/{heatmap_name}"
+
             keyframes.append(
                 {
                     "id": idx_pos,
                     "frame_number": rec["frame_number"],
                     "thumbnail_url": f"/static/uploads/{output_dir.name}/{thumb_name}",
+                    "heatmap_url": heatmap_url,
                     "confidence": rec["confidence"],
                     "has_artifact": verdict == "Fake" and fake_probability >= 0.65,
                 }

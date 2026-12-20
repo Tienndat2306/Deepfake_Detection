@@ -971,6 +971,91 @@ h2 {
 
 /* ── Keyframes Interactive Timeline Gallery ──────────────────────────────── */
 
+.frames-head {
+    flex-wrap: wrap;
+}
+
+.frames-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.view-toggle {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    gap: 3px;
+}
+
+.view-toggle[hidden] {
+    display: none;
+}
+
+.view-toggle-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 5px 12px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--transition), color var(--transition);
+}
+
+.view-toggle-btn:hover {
+    color: var(--text);
+}
+
+.view-toggle-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.heatmap-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.heatmap-legend[hidden] {
+    display: none;
+}
+
+.legend-scale {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+.legend-gradient {
+    width: 112px;
+    height: 8px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #1d4ed8, #22d3ee, #4ade80, #facc15, #ef4444);
+}
+
+.frame-modal-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .frames-hint {
     display: inline-flex;
     align-items: center;

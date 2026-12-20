@@ -205,18 +205,33 @@
 
     <!-- Bottom Section: Interactive Keyframe Timeline -->
     <section class="panel frames-panel">
-        <div class="panel-head">
+        <div class="panel-head frames-head">
             <div>
                 <h2>Analyzed Moments</h2>
                 <p id="keyframes-subtitle" class="panel-sub">Sampled facial frames across the video timeline</p>
             </div>
-            <span class="frames-hint">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"/>
-                    <polyline points="12 6 12 12 16 14"/>
-                </svg>
-                <span>Click any moment to jump video</span>
-            </span>
+            <div class="frames-controls">
+                <div id="heatmap-toggle" class="view-toggle" role="group" aria-label="Frame display mode" hidden>
+                    <button type="button" class="view-toggle-btn active" data-view="original" aria-pressed="true">Original</button>
+                    <button type="button" class="view-toggle-btn" data-view="heatmap" aria-pressed="false">Focus Map</button>
+                </div>
+                <span class="frames-hint">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10"/>
+                        <polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                    <span>Click any moment to jump video</span>
+                </span>
+            </div>
+        </div>
+
+        <div id="heatmap-legend" class="heatmap-legend" hidden>
+            <span class="legend-text">Highlighted regions contributed most to the verdict</span>
+            <div class="legend-scale" aria-hidden="true">
+                <span>Low</span>
+                <div class="legend-gradient"></div>
+                <span>High</span>
+            </div>
         </div>
 
         <div id="keyframes" class="keyframes">
@@ -244,12 +259,15 @@
             </div>
             <div class="frame-modal-foot">
                 <span id="frame-modal-caption" class="frame-modal-meta"></span>
-                <button id="frame-modal-jump" type="button" class="btn btn-primary btn-sm">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polygon points="5 3 19 12 5 21 5 3"/>
-                    </svg>
-                    <span>Jump to Moment</span>
-                </button>
+                <div class="frame-modal-actions">
+                    <button id="frame-modal-heatmap-btn" type="button" class="btn btn-secondary btn-sm" hidden>Show Focus Map</button>
+                    <button id="frame-modal-jump" type="button" class="btn btn-primary btn-sm">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="5 3 19 12 5 21 5 3"/>
+                        </svg>
+                        <span>Jump to Moment</span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>

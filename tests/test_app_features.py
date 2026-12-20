@@ -139,10 +139,20 @@ def test_pages_and_archive_crud_lifecycle(tmp_path: Path) -> None:
     assert b'id="dropzone-empty"' in dash.data
     assert b'id="export-json-button"' in dash.data
     assert b'id="frame-modal-jump"' in dash.data
+    assert b'id="heatmap-toggle"' in dash.data
     assert b'id="meta-elapsed"' in dash.data
     assert b'id="meta-fps"' in dash.data
 
-    deep = client.get("/deepscan")
+    # Topnav has only Dashboard and Archive (no redundant Deep Scan tab)
+    assert b'href="/deepscan"' not in dash.data
+    assert b'href="/archive"' in dash.data
+
+    # /deepscan redirects cleanly to /dashboard?mode=deep
+    deep_redirect = client.get("/deepscan")
+    assert deep_redirect.status_code == 302
+    assert "/dashboard?mode=deep" in deep_redirect.headers["Location"]
+
+    deep = client.get("/dashboard?mode=deep")
     assert deep.status_code == 200
     assert b'data-default-mode="deep"' in deep.data
 
@@ -381,3 +391,39 @@ def test_archive_auto_cleanup_by_count_and_storage_quota(
     after = client.get("/api/sessions").get_json()
     assert [s["session_id"] for s in after["sessions"]] == [newest_id_2]
     assert (upload_dir / ".gitkeep").exists()
+
+
+def test_gradcam_generation_and_overlay_cpu() -> None:
+    import torch
+    from inference.gradcam import compute_clip_gradcam, render_gradcam_overlay
+    from models.deepfake_model import DeepfakeDetector
+
+    model = DeepfakeDetector(
+        feat_dim=1792,
+        d_model=128,
+        nhead=4,
+        num_layers=1,
+        dropout=0.1,
+        num_frames=4,
+        pretrained_backbone=False,
+    )
+    model.eval()
+    for p in model.parameters():
+        p.requires_grad_(False)
+
+    clip = torch.randn(1, 3, 3, 64, 64)
+    cams_fake = compute_clip_gradcam(model, clip, target_class="fake")
+    cams_real = compute_clip_gradcam(model, clip, target_class="real")
+
+    assert len(cams_fake) == 3
+    assert len(cams_real) == 3
+    for cam in cams_fake + cams_real:
+        assert cam.ndim == 2
+        assert np.isfinite(cam).all()
+        assert float(cam.min()) >= 0.0
+        assert float(cam.max()) <= 1.0 + 1e-6
+
+    dummy_face = np.full((128, 128, 3), 120, dtype=np.uint8)
+    overlay = render_gradcam_overlay(dummy_face, cams_fake[0])
+    assert overlay.shape == dummy_face.shape
+    assert overlay.dtype == np.uint8

@@ -224,18 +224,17 @@ Exports metrics summary, ROC curve, confusion matrix, and top-k false positive /
 python app.py
 ```
 
-Open `http://127.0.0.1:5000` in your browser to upload a video (with **Fast Scan** 1-clip or **Deep Scan** 3-clip multi-clip averaging), inspect Real/Fake probabilities, per-clip breakdown, and extracted face keyframes, or browse past analyses in `/archive`.
+Open `http://127.0.0.1:5000` in your browser to upload a video (with **Fast Scan** 1-clip or **Deep Scan** 3-clip multi-clip averaging), inspect Real/Fake probabilities, per-clip breakdown, interactive keyframe seeking with **Grad-CAM Focus Maps**, or manage past analyses with auto-cleanup in `/archive`.
 
 ![Web Demo Dashboard](docs/images/dashboard.png)
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
-| `/` or `/dashboard` | `GET` | Interactive web UI (Fast Scan default; supports `?session=<id>` review) |
-| `/deepscan` | `GET` | Interactive web UI pre-selected to Deep Scan (3 clips) |
-| `/archive` | `GET` | Analysis history page (search, filter, view, export JSON, delete) |
+| `/` or `/dashboard` | `GET` | Interactive web UI (Fast/Deep Scan selector, `?mode=deep`, `?session=<id>`) |
+| `/archive` | `GET` | Analysis history page (storage monitor, search, filter, view, export JSON, delete) |
 | `/api/health` | `GET` | Service status, active device, and supported scan modes |
-| `/api/analyze` | `POST` | Upload video (`video`, optional `scan_mode=fast\|deep`) and run inference |
-| `/api/sessions` | `GET` / `DELETE` | List/filter saved analysis sessions or clear all history |
+| `/api/analyze` | `POST` | Upload video (`video`, optional `scan_mode=fast\|deep`) and run inference + Grad-CAM |
+| `/api/sessions` | `GET` / `DELETE` | List/filter saved analysis sessions (with storage stats) or clear all history |
 | `/api/session/<session_id>` | `GET` / `DELETE` | Load or delete a specific analysis session and its uploaded video |
 
 ### 6. Run Tests

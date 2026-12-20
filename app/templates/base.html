@@ -32,14 +32,6 @@
                     </svg>
                     <span>Dashboard</span>
                 </a>
-                <a href="{{ url_for('web.deepscan') }}" class="{% if active_page == 'deepscan' %}active{% endif %}">
-                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="11" cy="11" r="8"/>
-                        <path d="M21 21l-4.35-4.35"/>
-                        <path d="M11 8v6M8 11h6"/>
-                    </svg>
-                    <span>Deep Scan</span>
-                </a>
                 <a href="{{ url_for('web.archive') }}" class="{% if active_page == 'archive' %}active{% endif %}">
                     <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <polyline points="21 8 21 21 3 21 3 8"/>

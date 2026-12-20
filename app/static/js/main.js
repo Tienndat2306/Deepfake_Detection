@@ -31,6 +31,10 @@ const frameModalImage = document.getElementById("frame-modal-image");
 const frameModalCaption = document.getElementById("frame-modal-caption");
 const frameModalClose = document.getElementById("frame-modal-close");
 const frameModalJump = document.getElementById("frame-modal-jump");
+const frameModalHeatmapBtn = document.getElementById("frame-modal-heatmap-btn");
+const heatmapToggle = document.getElementById("heatmap-toggle");
+const heatmapToggleButtons = document.querySelectorAll(".view-toggle-btn");
+const heatmapLegend = document.getElementById("heatmap-legend");
 
 const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 42;
 
@@ -40,6 +44,8 @@ let currentKeyframes = [];
 let currentVideoFps = 0;
 let currentVideoDuration = 0;
 let activeModalIndex = -1;
+let showHeatmapView = false;
+let modalShowHeatmap = false;
 let dragDepth = 0;
 
 function formatPercent(value, decimals = 1) {
@@ -198,16 +204,59 @@ function seekVideoToFrame(frame, index) {
     }
 }
 
+function getFrameImageUrl(frame, useHeatmap) {
+    if (useHeatmap && frame && frame.heatmap_url) {
+        return frame.heatmap_url;
+    }
+    return frame ? frame.thumbnail_url : "";
+}
+
+function setHeatmapView(enabled) {
+    const hasAnyHeatmap = currentKeyframes.some((f) => Boolean(f.heatmap_url));
+    showHeatmapView = Boolean(enabled) && hasAnyHeatmap;
+
+    heatmapToggleButtons.forEach((btn) => {
+        const isActive = (btn.dataset.view === "heatmap") === showHeatmapView;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+
+    if (heatmapLegend) {
+        heatmapLegend.hidden = !showHeatmapView;
+    }
+
+    const images = document.querySelectorAll(".keyframe-media img");
+    images.forEach((img, idx) => {
+        const frame = currentKeyframes[idx];
+        if (frame) {
+            img.src = getFrameImageUrl(frame, showHeatmapView);
+        }
+    });
+}
+
+function updateModalImage() {
+    const frame = currentKeyframes[activeModalIndex];
+    if (!frame || !frameModalImage) return;
+    const hasMap = Boolean(frame.heatmap_url);
+    const showingMap = modalShowHeatmap && hasMap;
+    frameModalImage.src = getFrameImageUrl(frame, showingMap);
+    if (frameModalHeatmapBtn) {
+        frameModalHeatmapBtn.hidden = !hasMap;
+        frameModalHeatmapBtn.textContent = showingMap ? "Show Original" : "Show Focus Map";
+    }
+}
+
 function openFrameModal(index) {
     if (!frameModal || !frameModalImage || !frameModalCaption) return;
     const frame = currentKeyframes[index];
     if (!frame) return;
 
     activeModalIndex = index;
+    modalShowHeatmap = showHeatmapView && Boolean(frame.heatmap_url);
     const timestamp = formatTimestamp(frameToSeconds(frame.frame_number));
     if (frameModalTitle) frameModalTitle.textContent = `Moment ${index + 1} of ${currentKeyframes.length} · ${timestamp}`;
-    frameModalImage.src = frame.thumbnail_url;
     frameModalImage.alt = `Analyzed face at ${timestamp}`;
+    updateModalImage();
     const clarity = frame.confidence != null ? `Face clarity ${Number(frame.confidence).toFixed(0)}%` : "Analyzed face";
     frameModalCaption.textContent = `Timestamp ${timestamp} · ${clarity}`;
     frameModal.hidden = false;
@@ -272,6 +321,13 @@ function renderKeyframes(keyframes, facesDetected) {
     currentKeyframes = Array.isArray(keyframes) ? keyframes : [];
     container.innerHTML = "";
 
+    const hasAnyHeatmap = currentKeyframes.some((f) => Boolean(f.heatmap_url));
+    if (heatmapToggle) heatmapToggle.hidden = !hasAnyHeatmap;
+    if (!hasAnyHeatmap) {
+        showHeatmapView = false;
+        if (heatmapLegend) heatmapLegend.hidden = true;
+    }
+
     if (currentKeyframes.length === 0) {
         container.innerHTML =
             '<div class="empty-frames"><strong>No facial moments extracted</strong><span>Try a clearer video with a visible face.</span></div>';
@@ -299,7 +355,7 @@ function renderKeyframes(keyframes, facesDetected) {
         media.className = "keyframe-media";
 
         const img = document.createElement("img");
-        img.src = frame.thumbnail_url;
+        img.src = getFrameImageUrl(frame, showHeatmapView);
         img.alt = `Face snapshot at ${timestamp}`;
         img.loading = "lazy";
 
@@ -566,6 +622,15 @@ if (preview) {
 }
 
 if (frameModalClose) frameModalClose.addEventListener("click", closeFrameModal);
+if (frameModalHeatmapBtn) {
+    frameModalHeatmapBtn.addEventListener("click", () => {
+        modalShowHeatmap = !modalShowHeatmap;
+        updateModalImage();
+    });
+}
+heatmapToggleButtons.forEach((btn) => {
+    btn.addEventListener("click", () => setHeatmapView(btn.dataset.view === "heatmap"));
+});
 if (frameModalJump) {
     frameModalJump.addEventListener("click", () => {
         if (activeModalIndex >= 0 && currentKeyframes[activeModalIndex]) {
