@@ -27,7 +27,8 @@ runs/
 outputs/
 logs/
 tests/
-scripts/
+scripts/*
+!scripts/ensure_checkpoint.py
 
 # Local secrets & OS files
 .env

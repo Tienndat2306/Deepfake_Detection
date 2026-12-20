@@ -9,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=7860 \
     DECISION_THRESHOLD=0.527 \
     ARCHIVE_MAX_SESSIONS=30 \
-    ARCHIVE_MAX_MB=500
+    ARCHIVE_MAX_MB=500 \
+    CHECKPOINT_URL=https://github.com/Tienndat2306/Deepfake_Detection/releases/download/v1.0.0/dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
@@ -52,6 +53,7 @@ COPY --chown=appuser:appuser inference ./inference
 COPY --chown=appuser:appuser models ./models
 COPY --chown=appuser:appuser preprocess ./preprocess
 COPY --chown=appuser:appuser checkpoints ./checkpoints
+COPY --chown=appuser:appuser scripts/ensure_checkpoint.py ./scripts/ensure_checkpoint.py
 
 RUN mkdir -p /app/app/static/uploads /app/checkpoints \
     && chown -R appuser:appuser /app/app/static/uploads /app/checkpoints
@@ -62,4 +64,4 @@ EXPOSE 7860
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", \"7860\")}/api/health')" || exit 1
 
-CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-7860} --workers 1 --threads 4 --timeout 300 app:app"]
+CMD ["sh", "-c", "python scripts/ensure_checkpoint.py && gunicorn --bind 0.0.0.0:${PORT:-7860} --workers 1 --threads 4 --timeout 300 app:app"]

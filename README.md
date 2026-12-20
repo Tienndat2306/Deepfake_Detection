@@ -161,7 +161,19 @@ dataset/
 
 ### Model Checkpoint
 
-Download the pretrained checkpoint from **[GitHub Releases](https://github.com/Tienndat2306/Deepfake_Detection/releases)** (or train your own using `training/train.py`) and place the `.pth` file (e.g., `dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth`) inside `checkpoints/`. The web demo and evaluation script automatically resolve checkpoints from `configs/train_config.yaml` (`checkpoint.save_dir: "checkpoints"`).
+Download the pretrained checkpoint (`v1.0.0`, 119.4 MB) directly from **[GitHub Releases](https://github.com/Tienndat2306/Deepfake_Detection/releases/tag/v1.0.0)** and place it in `checkpoints/`:
+
+- **Linux / macOS / Git Bash:**
+  ```bash
+  curl -L -o checkpoints/dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth \
+    https://github.com/Tienndat2306/Deepfake_Detection/releases/download/v1.0.0/dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  Invoke-WebRequest -Uri "https://github.com/Tienndat2306/Deepfake_Detection/releases/download/v1.0.0/dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth" -OutFile "checkpoints/dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth"
+  ```
+
+The web demo and evaluation script automatically resolve checkpoints from `configs/train_config.yaml` (`checkpoint.save_dir: "checkpoints"`). When running via Docker, the container also auto-downloads the `v1.0.0` checkpoint on startup if `checkpoints/` is empty.
 
 ---
 
