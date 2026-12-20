@@ -213,6 +213,8 @@ python app.py
 
 Open `http://127.0.0.1:5000` in your browser to upload a video and inspect predicted Real/Fake probability, confidence score, and extracted face keyframes.
 
+![Web Demo Dashboard](docs/images/dashboard.png)
+
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
 | `/` or `/dashboard` | `GET` | Interactive web UI |
