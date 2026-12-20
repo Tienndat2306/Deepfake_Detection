@@ -1,0 +1,54 @@
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / editor / AI tool files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/
+
+# ML datasets, checkpoints, and generated outputs
+dataset/*
+!dataset/.gitkeep
+checkpoints/*
+!checkpoints/.gitkeep
+reports/
+runs/
+outputs/
+logs/
+*.pth
+*.pt
+*.h5
+*.onnx
+
+# Flask runtime uploads
+app/static/uploads/*
+!app/static/uploads/.gitkeep
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.log
