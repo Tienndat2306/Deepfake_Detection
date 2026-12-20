@@ -1,162 +1,257 @@
 {% extends "base.html" %}
 
-{% block title %}{% if default_scan_mode == 'deep' %}Deep Scan{% else %}Dashboard{% endif %} | Deepfake Detector{% endblock %}
+{% block title %}{% if default_scan_mode == 'deep' %}Deep Scan{% else %}Dashboard{% endif %} | Deepfake Lab{% endblock %}
 
 {% block content %}
 <section class="dashboard" data-default-mode="{{ default_scan_mode or 'fast' }}">
-    <div class="hero">
+    <div class="page-header">
         <div>
-            <p class="eyebrow">Video Forensics Workspace</p>
-            <h1>Deepfake Analysis Lab</h1>
+            <p class="eyebrow">Video Authenticity Studio</p>
+            <h1>Deepfake Detection Workspace</h1>
             <p id="hero-subtitle" class="lede">
                 {% if default_scan_mode == 'deep' %}
-                Deep Scan evaluates 3 temporal clips across the full video for higher stability and per-clip scoring.
+                Deep Scan analyzes three temporal segments across the full video for higher stability.
                 {% else %}
-                Upload a video to run Fast Scan (1 clip) or switch to Deep Scan (3 clips) for multi-clip forensic analysis.
+                Drop a video below to check for facial manipulation with fast or multi-segment analysis.
                 {% endif %}
             </p>
-        </div>
-        <div class="status-card">
-            <span id="status-dot" class="status-dot"></span>
-            <div>
-                <strong id="system-status">READY</strong>
-                <small id="system-detail">Idle</small>
-            </div>
         </div>
     </div>
 
     <div id="session-banner" class="session-banner" hidden>
-        <div>
-            <span class="badge-mode">ARCHIVED SESSION</span>
-            <strong id="session-banner-title">Loading session...</strong>
+        <div class="session-banner-info">
+            <span class="badge-mode mode-deep">Saved Report</span>
+            <strong id="session-banner-title">Loading saved report...</strong>
         </div>
         <div class="banner-actions">
-            <a href="{{ url_for('web.archive') }}" class="secondary-button">Back to Archive</a>
-            <a href="{{ url_for('web.dashboard') }}" class="secondary-button">New Scan</a>
+            <a href="{{ url_for('web.archive') }}" class="btn btn-secondary btn-sm">Back to Archive</a>
+            <a href="{{ url_for('web.dashboard') }}" class="btn btn-primary btn-sm">New Analysis</a>
         </div>
     </div>
 
     <div class="workspace">
-        <section class="panel upload-panel">
+        <!-- Left Column: Video Studio & Integrated Drag-Drop -->
+        <section class="panel studio-panel">
             <div class="panel-head">
                 <div>
-                    <h2>INPUT VIDEO</h2>
-                    <p>Supports MP4, AVI, MOV, MKV, WEBM. Drag &amp; drop or choose a file.</p>
+                    <h2>Video Preview</h2>
+                    <p class="panel-sub">Supports MP4, MOV, AVI, MKV, and WEBM</p>
+                </div>
+                <button id="change-file-button" type="button" class="btn btn-ghost btn-sm" hidden>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="17 8 12 3 7 8"/>
+                        <line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    <span>Change Video</span>
+                </button>
+            </div>
+
+            <div id="video-stage" class="video-stage">
+                <video id="video-preview" controls playsinline></video>
+
+                <div id="dropzone-empty" class="dropzone-empty" role="button" tabindex="0" aria-label="Drop a video file here or click to browse">
+                    <div class="dropzone-icon" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="17 8 12 3 7 8"/>
+                            <line x1="12" y1="3" x2="12" y2="15"/>
+                        </svg>
+                    </div>
+                    <p class="dropzone-title">Drag and drop a video here</p>
+                    <p class="dropzone-hint">or select a video file from your computer</p>
+                    <button id="choose-file" type="button" class="btn btn-secondary btn-sm">Choose Video</button>
+                </div>
+
+                <div id="drag-overlay" class="drag-overlay" hidden>
+                    <span>Release to load video</span>
+                </div>
+
+                <div id="stage-loading" class="stage-loading" hidden>
+                    <div class="spinner" aria-hidden="true"></div>
+                    <strong id="loading-title">Analyzing video...</strong>
+                    <span id="loading-subtitle">Extracting faces and evaluating visual consistency</span>
                 </div>
             </div>
 
-            <div class="mode-selector" role="radiogroup" aria-label="Scan mode">
-                <button
-                    type="button"
-                    class="mode-option {% if default_scan_mode != 'deep' %}active{% endif %}"
-                    data-mode="fast"
-                    aria-pressed="{{ 'true' if default_scan_mode != 'deep' else 'false' }}"
-                >
-                    <span class="mode-title">Fast Scan</span>
-                    <span class="mode-desc">1 clip &middot; 10 frames &middot; Quick check</span>
-                </button>
-                <button
-                    type="button"
-                    class="mode-option {% if default_scan_mode == 'deep' %}active{% endif %}"
-                    data-mode="deep"
-                    aria-pressed="{{ 'true' if default_scan_mode == 'deep' else 'false' }}"
-                >
-                    <span class="mode-title">Deep Scan</span>
-                    <span class="mode-desc">3 clips &middot; Start / Mid / End averaging</span>
-                </button>
-            </div>
-
-            <form id="analyze-form" class="upload-box">
+            <form id="analyze-form" class="studio-controls">
                 <input id="video-input" name="video" type="file" accept="video/*" hidden>
                 <input id="scan-mode-input" name="scan_mode" type="hidden" value="{{ default_scan_mode or 'fast' }}">
-                <button id="choose-file" type="button" class="file-button">
-                    <span>Upload</span>
-                </button>
-                <div class="file-meta">
-                    <strong id="file-name">No file chosen</strong>
-                    <small id="file-size">Drop a video here or click Upload</small>
+
+                <div class="file-strip">
+                    <div class="file-strip-info">
+                        <div class="file-strip-icon" aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="23 7 16 12 23 17 23 7"/>
+                                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+                            </svg>
+                        </div>
+                        <div class="file-meta">
+                            <strong id="file-name">No video selected</strong>
+                            <small id="file-size">Ready for upload</small>
+                        </div>
+                    </div>
+                    <button id="browse-inline" type="button" class="btn btn-ghost btn-sm">Browse</button>
                 </div>
-                <button id="analyze-button" type="submit" class="primary-button" disabled>Analyze</button>
+
+                <div class="control-bar">
+                    <div class="mode-selector" role="radiogroup" aria-label="Analysis depth">
+                        <button
+                            type="button"
+                            class="mode-option {% if default_scan_mode != 'deep' %}active{% endif %}"
+                            data-mode="fast"
+                            aria-pressed="{{ 'true' if default_scan_mode != 'deep' else 'false' }}"
+                        >
+                            <span class="mode-title">Fast Scan</span>
+                            <span class="mode-desc">Single pass &middot; Quick check</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="mode-option {% if default_scan_mode == 'deep' %}active{% endif %}"
+                            data-mode="deep"
+                            aria-pressed="{{ 'true' if default_scan_mode == 'deep' else 'false' }}"
+                        >
+                            <span class="mode-title">Deep Scan</span>
+                            <span class="mode-desc">3 segments &middot; Higher stability</span>
+                        </button>
+                    </div>
+
+                    <button id="analyze-button" type="submit" class="btn btn-primary" disabled>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="5 3 19 12 5 21 5 3"/>
+                        </svg>
+                        <span id="analyze-button-label">Analyze Video</span>
+                    </button>
+                </div>
             </form>
 
-            <div class="video-stage">
-                <video id="video-preview" controls playsinline></video>
-                <div id="empty-preview" class="empty-preview">Video preview</div>
-            </div>
+            <div id="analyze-error" class="toast" role="alert" hidden></div>
         </section>
 
-        <section class="panel result-panel">
+        <!-- Right Column: Clean Verdict & Metadata Summary -->
+        <aside class="panel result-panel" aria-live="polite">
             <div class="panel-head">
                 <div>
-                    <h2>RESULT</h2>
-                    <p id="result-subtitle">Select a video and start analysis</p>
-                </div>
-                <div class="result-badges">
-                    <span id="result-mode-badge" class="badge-mode" hidden>FAST</span>
-                    <span id="verdict-pill" class="pill neutral">WAITING</span>
+                    <h2>Analysis Summary</h2>
+                    <p id="result-subtitle" class="panel-sub">Upload a video to begin</p>
                 </div>
             </div>
 
-            <div class="score-grid">
-                <div class="score-card main-score">
-                    <small>Fake probability</small>
-                    <strong id="fake-score">--</strong>
-                    <div class="meter">
-                        <span id="fake-meter"></span>
+            <div class="verdict-hero">
+                <div class="gauge-wrap" aria-hidden="true">
+                    <svg class="gauge-svg" viewBox="0 0 100 100">
+                        <circle class="gauge-track" cx="50" cy="50" r="42"></circle>
+                        <circle id="gauge-fill" class="gauge-fill" cx="50" cy="50" r="42"></circle>
+                    </svg>
+                    <div class="gauge-center">
+                        <strong id="confidence-score">--</strong>
+                        <span>Confidence</span>
                     </div>
                 </div>
-                <div class="score-card">
-                    <small>Real probability</small>
-                    <strong id="real-score">--</strong>
+
+                <div class="verdict-copy">
+                    <div class="verdict-badges">
+                        <span id="verdict-pill" class="pill neutral">Waiting</span>
+                        <span id="result-mode-badge" class="badge-mode" hidden>Fast Scan</span>
+                    </div>
+                    <p id="verdict-headline" class="verdict-headline">Awaiting Video</p>
+                    <p id="verdict-note" class="verdict-note">Select or drop a video clip to inspect authenticity.</p>
                 </div>
-                <div class="score-card">
-                    <small>Confidence</small>
-                    <strong id="confidence-score">--</strong>
+            </div>
+
+            <div class="prob-split">
+                <div class="prob-box is-fake-box">
+                    <small>Deepfake Risk</small>
+                    <strong id="fake-score">--</strong>
+                </div>
+                <div class="prob-box is-real-box">
+                    <small>Authenticity</small>
+                    <strong id="real-score">--</strong>
                 </div>
             </div>
 
             <div id="clip-breakdown" class="clip-breakdown" hidden>
                 <div class="clip-breakdown-head">
-                    <span>MULTI-CLIP BREAKDOWN</span>
-                    <small id="clip-breakdown-note">Averaged across 3 clips</small>
+                    <span>Segment Consistency</span>
+                    <small id="clip-breakdown-note">3 video segments</small>
                 </div>
                 <div id="clip-list" class="clip-list"></div>
             </div>
 
-            <dl class="metadata">
-                <div><dt>Scan Mode</dt><dd id="meta-mode">--</dd></div>
-                <div><dt>Frames</dt><dd id="meta-frames">--</dd></div>
-                <div><dt>Resolution</dt><dd id="meta-resolution">--</dd></div>
-                <div><dt>Duration</dt><dd id="meta-duration">--</dd></div>
-                <div><dt>Inference Time</dt><dd id="meta-elapsed">--</dd></div>
-                <div><dt>Device</dt><dd id="meta-device">--</dd></div>
+            <dl class="meta-grid">
+                <div class="meta-tile"><dt>Duration</dt><dd id="meta-duration">--</dd></div>
+                <div class="meta-tile"><dt>Resolution</dt><dd id="meta-resolution">--</dd></div>
+                <div class="meta-tile"><dt>Frame Rate</dt><dd id="meta-fps">--</dd></div>
+                <div class="meta-tile"><dt>Total Frames</dt><dd id="meta-frames">--</dd></div>
+                <div class="meta-tile"><dt>Faces Analyzed</dt><dd id="meta-faces">--</dd></div>
+                <div class="meta-tile"><dt>Analysis Time</dt><dd id="meta-elapsed">--</dd></div>
             </dl>
 
             <div class="result-actions">
-                <button id="export-json-button" type="button" class="secondary-button" disabled>Export JSON</button>
-                <a href="{{ url_for('web.archive') }}" class="secondary-button">Open Archive</a>
+                <button id="export-json-button" type="button" class="btn btn-secondary" disabled>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="7 10 12 15 17 10"/>
+                        <line x1="12" y1="15" x2="12" y2="3"/>
+                    </svg>
+                    <span>Export JSON</span>
+                </button>
+                <a href="{{ url_for('web.archive') }}" class="btn btn-ghost">
+                    <span>View Archive</span>
+                </a>
             </div>
-        </section>
+        </aside>
     </div>
 
+    <!-- Bottom Section: Interactive Keyframe Timeline -->
     <section class="panel frames-panel">
         <div class="panel-head">
             <div>
-                <h2>EXTRACTED KEYFRAMES</h2>
-                <p id="keyframes-subtitle">Representative aligned face crops sampled across the video</p>
+                <h2>Analyzed Moments</h2>
+                <p id="keyframes-subtitle" class="panel-sub">Sampled facial frames across the video timeline</p>
             </div>
+            <span class="frames-hint">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <polyline points="12 6 12 12 16 14"/>
+                </svg>
+                <span>Click any moment to jump video</span>
+            </span>
         </div>
+
         <div id="keyframes" class="keyframes">
-            <div class="empty-frames">No keyframes extracted!</div>
+            <div class="empty-frames">
+                <strong>No frames analyzed yet</strong>
+                <span>Extracted facial snapshots will appear here once analysis completes.</span>
+            </div>
         </div>
     </section>
 
-    <div id="frame-modal" class="frame-modal" hidden>
-        <button id="frame-modal-close" class="frame-modal-close" type="button" aria-label="Close enlarged frame">&times;</button>
-        <figure class="frame-modal-content">
-            <img id="frame-modal-image" src="" alt="">
-            <figcaption id="frame-modal-caption"></figcaption>
-        </figure>
+    <!-- Lightbox Modal -->
+    <div id="frame-modal" class="frame-modal" role="dialog" aria-modal="true" aria-labelledby="frame-modal-title" hidden>
+        <div class="frame-modal-card">
+            <div class="frame-modal-head">
+                <strong id="frame-modal-title">Moment Preview</strong>
+                <button id="frame-modal-close" class="frame-modal-close" type="button" aria-label="Close frame preview">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="frame-modal-body">
+                <img id="frame-modal-image" src="" alt="">
+            </div>
+            <div class="frame-modal-foot">
+                <span id="frame-modal-caption" class="frame-modal-meta"></span>
+                <button id="frame-modal-jump" type="button" class="btn btn-primary btn-sm">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polygon points="5 3 19 12 5 21 5 3"/>
+                    </svg>
+                    <span>Jump to Moment</span>
+                </button>
+            </div>
+        </div>
     </div>
 </section>
 {% endblock %}

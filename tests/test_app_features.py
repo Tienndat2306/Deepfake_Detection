@@ -132,10 +132,15 @@ def test_pages_and_archive_crud_lifecycle(tmp_path: Path) -> None:
     flask_app.config.update(TESTING=True, UPLOAD_FOLDER=str(upload_dir))
     client = flask_app.test_client()
 
-    # Pages render with expected modes
+    # Pages render with expected modes and upgraded UI controls
     dash = client.get("/dashboard")
     assert dash.status_code == 200
     assert b'data-default-mode="fast"' in dash.data
+    assert b'id="dropzone-empty"' in dash.data
+    assert b'id="export-json-button"' in dash.data
+    assert b'id="frame-modal-jump"' in dash.data
+    assert b'id="meta-elapsed"' in dash.data
+    assert b'id="meta-fps"' in dash.data
 
     deep = client.get("/deepscan")
     assert deep.status_code == 200

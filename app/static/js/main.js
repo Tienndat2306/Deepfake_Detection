@@ -3,35 +3,90 @@ const input = document.getElementById("video-input");
 const scanModeInput = document.getElementById("scan-mode-input");
 const modeButtons = document.querySelectorAll(".mode-option");
 const chooseButton = document.getElementById("choose-file");
+const browseInlineButton = document.getElementById("browse-inline");
+const changeFileButton = document.getElementById("change-file-button");
 const analyzeButton = document.getElementById("analyze-button");
+const analyzeButtonLabel = document.getElementById("analyze-button-label");
 const exportJsonButton = document.getElementById("export-json-button");
 const fileName = document.getElementById("file-name");
 const fileSize = document.getElementById("file-size");
+const videoStage = document.getElementById("video-stage");
 const preview = document.getElementById("video-preview");
-const emptyPreview = document.getElementById("empty-preview");
+const dropzoneEmpty = document.getElementById("dropzone-empty");
+const dragOverlay = document.getElementById("drag-overlay");
+const stageLoading = document.getElementById("stage-loading");
+const loadingTitle = document.getElementById("loading-title");
+const loadingSubtitle = document.getElementById("loading-subtitle");
+const analyzeError = document.getElementById("analyze-error");
 const systemStatus = document.getElementById("system-status");
-const systemDetail = document.getElementById("system-detail");
 const statusDot = document.getElementById("status-dot");
 const heroSubtitle = document.getElementById("hero-subtitle");
 const sessionBanner = document.getElementById("session-banner");
 const sessionBannerTitle = document.getElementById("session-banner-title");
+const gaugeFill = document.getElementById("gauge-fill");
+
 const frameModal = document.getElementById("frame-modal");
+const frameModalTitle = document.getElementById("frame-modal-title");
 const frameModalImage = document.getElementById("frame-modal-image");
 const frameModalCaption = document.getElementById("frame-modal-caption");
 const frameModalClose = document.getElementById("frame-modal-close");
+const frameModalJump = document.getElementById("frame-modal-jump");
+
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 42;
 
 let currentResult = null;
 let selectedFile = null;
+let currentKeyframes = [];
+let currentVideoFps = 0;
+let currentVideoDuration = 0;
+let activeModalIndex = -1;
+let dragDepth = 0;
 
-function formatPercent(value) {
-    return `${(Number(value) * 100).toFixed(2)}%`;
+function formatPercent(value, decimals = 1) {
+    return `${(Number(value || 0) * 100).toFixed(decimals)}%`;
 }
 
 function formatBytes(bytes) {
     if (!bytes) return "0 B";
     const units = ["B", "KB", "MB", "GB"];
     const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-    return `${(bytes / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 2)} ${units[index]}`;
+    return `${(bytes / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function formatDuration(seconds) {
+    const val = Number(seconds);
+    if (!Number.isFinite(val) || val <= 0) return "--";
+    if (val < 60) return `${val.toFixed(1)} s`;
+    const mins = Math.floor(val / 60);
+    const secs = (val % 60).toFixed(0).padStart(2, "0");
+    return `${mins}m ${secs}s`;
+}
+
+function formatTimestamp(seconds) {
+    const safe = Math.max(0, Number(seconds) || 0);
+    const mins = Math.floor(safe / 60);
+    const rem = safe % 60;
+    const whole = Math.floor(rem);
+    const tenths = Math.floor((rem - whole) * 10);
+    return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${tenths}`;
+}
+
+function frameToSeconds(frameNumber) {
+    const f = Number(frameNumber) || 0;
+    let sec = 0;
+    if (currentVideoFps > 0) {
+        sec = f / currentVideoFps;
+    } else if (currentResult && currentResult.metadata) {
+        const total = Number(currentResult.metadata.total_frames || 0);
+        const dur = Number(currentResult.metadata.duration_seconds || 0);
+        if (total > 0 && dur > 0) {
+            sec = (f / total) * dur;
+        }
+    }
+    if (currentVideoDuration > 0) {
+        return Math.min(Math.max(0, sec), Math.max(0, currentVideoDuration - 0.05));
+    }
+    return Math.max(0, sec);
 }
 
 function setText(id, value) {
@@ -39,26 +94,21 @@ function setText(id, value) {
     if (element) element.textContent = value;
 }
 
-function setStatus(title, detail = "", state = "ready") {
-    if (systemStatus) systemStatus.textContent = title;
-    if (systemDetail) systemDetail.textContent = detail;
-    if (statusDot) {
-        statusDot.className = `status-dot status-${state}`;
-    }
+function setStatus(label, state = "ready") {
+    if (systemStatus) systemStatus.textContent = label;
+    if (statusDot) statusDot.className = `status-dot status-${state}`;
 }
 
 function showError(message) {
-    const existing = document.querySelector(".toast");
-    if (existing) existing.remove();
-    const toast = document.createElement("div");
-    toast.className = "toast";
-    toast.textContent = message;
-    if (form) form.insertAdjacentElement("afterend", toast);
+    if (!analyzeError) return;
+    analyzeError.textContent = message;
+    analyzeError.hidden = false;
 }
 
 function clearError() {
-    const existing = document.querySelector(".toast");
-    if (existing) existing.remove();
+    if (!analyzeError) return;
+    analyzeError.hidden = true;
+    analyzeError.textContent = "";
 }
 
 function getScanMode() {
@@ -76,36 +126,104 @@ function setScanMode(mode) {
     if (heroSubtitle) {
         heroSubtitle.textContent =
             normalized === "deep"
-                ? "Deep Scan evaluates 3 temporal clips across the full video for higher stability and per-clip scoring."
-                : "Upload a video to run Fast Scan (1 clip) or switch to Deep Scan (3 clips) for multi-clip forensic analysis.";
+                ? "Deep Scan analyzes three temporal segments across the full video for higher stability."
+                : "Drop a video below to check for facial manipulation with fast or multi-segment analysis.";
     }
 }
 
 function setLoading(isLoading) {
-    if (!analyzeButton) return;
-    analyzeButton.disabled = isLoading || !selectedFile;
-    const modeLabel = getScanMode() === "deep" ? "Deep Scanning (3 clips)..." : "Analyzing...";
-    analyzeButton.textContent = isLoading ? modeLabel : "Analyze";
+    const isDeep = getScanMode() === "deep";
+    if (analyzeButton) analyzeButton.disabled = isLoading || !selectedFile;
+    if (analyzeButtonLabel) {
+        analyzeButtonLabel.textContent = isLoading
+            ? isDeep
+                ? "Running Deep Scan..."
+                : "Analyzing..."
+            : "Analyze Video";
+    }
+    if (stageLoading) stageLoading.hidden = !isLoading;
+    if (loadingTitle) {
+        loadingTitle.textContent = isDeep ? "Running Deep Scan (3 segments)..." : "Analyzing video...";
+    }
+    if (loadingSubtitle) {
+        loadingSubtitle.textContent = isDeep
+            ? "Evaluating opening, middle, and closing facial sequences"
+            : "Extracting faces and evaluating visual consistency";
+    }
 }
 
-function openFrameModal(frame) {
+function updateGauge(confidence, verdict) {
+    if (!gaugeFill) return;
+    const clamped = Math.max(0, Math.min(1, Number(confidence) || 0));
+    const offset = GAUGE_CIRCUMFERENCE * (1 - clamped);
+    gaugeFill.style.strokeDasharray = `${GAUGE_CIRCUMFERENCE.toFixed(2)}`;
+    gaugeFill.style.strokeDashoffset = `${offset.toFixed(2)}`;
+    gaugeFill.classList.remove("is-fake", "is-real");
+    if (verdict === "Fake") gaugeFill.classList.add("is-fake");
+    if (verdict === "Real") gaugeFill.classList.add("is-real");
+}
+
+function setActiveKeyframe(index) {
+    const cards = document.querySelectorAll(".keyframe");
+    cards.forEach((card, i) => {
+        card.classList.toggle("is-active", i === index);
+    });
+}
+
+function seekVideoToFrame(frame, index) {
+    if (!preview || !preview.src) return;
+    const targetSeconds = frameToSeconds(frame.frame_number);
+    setActiveKeyframe(index);
+
+    const applySeek = () => {
+        try {
+            preview.currentTime = targetSeconds;
+            preview.pause();
+        } catch {
+            // Ignore seek errors before metadata is ready
+        }
+    };
+
+    if (preview.readyState >= 1) {
+        applySeek();
+    } else {
+        preview.addEventListener("loadedmetadata", applySeek, { once: true });
+    }
+
+    if (videoStage) {
+        const rect = videoStage.getBoundingClientRect();
+        if (rect.top < 72 || rect.bottom > window.innerHeight) {
+            videoStage.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+    }
+}
+
+function openFrameModal(index) {
     if (!frameModal || !frameModalImage || !frameModalCaption) return;
+    const frame = currentKeyframes[index];
+    if (!frame) return;
+
+    activeModalIndex = index;
+    const timestamp = formatTimestamp(frameToSeconds(frame.frame_number));
+    if (frameModalTitle) frameModalTitle.textContent = `Moment ${index + 1} of ${currentKeyframes.length} · ${timestamp}`;
     frameModalImage.src = frame.thumbnail_url;
-    frameModalImage.alt = `Frame ${frame.frame_number}`;
-    const conf = frame.confidence != null ? ` · Face confidence ${Number(frame.confidence).toFixed(1)}%` : "";
-    frameModalCaption.textContent = `Frame ${frame.frame_number}${conf}`;
+    frameModalImage.alt = `Analyzed face at ${timestamp}`;
+    const clarity = frame.confidence != null ? `Face clarity ${Number(frame.confidence).toFixed(0)}%` : "Analyzed face";
+    frameModalCaption.textContent = `Timestamp ${timestamp} · ${clarity}`;
     frameModal.hidden = false;
     document.body.classList.add("modal-open");
+    if (frameModalClose) frameModalClose.focus();
 }
 
 function closeFrameModal() {
     if (!frameModal || !frameModalImage) return;
     frameModal.hidden = true;
     frameModalImage.src = "";
+    activeModalIndex = -1;
     document.body.classList.remove("modal-open");
 }
 
-function renderClipBreakdown(clipProbs, scanMode) {
+function renderClipBreakdown(clipProbs) {
     const container = document.getElementById("clip-breakdown");
     const list = document.getElementById("clip-list");
     const note = document.getElementById("clip-breakdown-note");
@@ -117,11 +235,10 @@ function renderClipBreakdown(clipProbs, scanMode) {
         return;
     }
 
-    const labels = clipProbs.length === 3 ? ["Clip 1 (Start)", "Clip 2 (Middle)", "Clip 3 (End)"] : [];
-    if (note) {
-        note.textContent = `Averaged across ${clipProbs.length} clips (${scanMode === "deep" ? "Deep Scan" : "Multi-clip"})`;
-    }
+    const labels = clipProbs.length === 3 ? ["Opening", "Middle", "Closing"] : [];
+    if (note) note.textContent = `${clipProbs.length} averaged segments`;
     list.innerHTML = "";
+
     clipProbs.forEach((prob, idx) => {
         const pct = Math.max(0, Math.min(100, Number(prob) * 100));
         const row = document.createElement("div");
@@ -129,7 +246,7 @@ function renderClipBreakdown(clipProbs, scanMode) {
 
         const label = document.createElement("span");
         label.className = "clip-label";
-        label.textContent = labels[idx] || `Clip ${idx + 1}`;
+        label.textContent = labels[idx] || `Segment ${idx + 1}`;
 
         const bar = document.createElement("div");
         bar.className = "clip-bar";
@@ -148,96 +265,153 @@ function renderClipBreakdown(clipProbs, scanMode) {
     container.hidden = false;
 }
 
+function renderKeyframes(keyframes, facesDetected) {
+    const container = document.getElementById("keyframes");
+    if (!container) return;
+
+    currentKeyframes = Array.isArray(keyframes) ? keyframes : [];
+    container.innerHTML = "";
+
+    if (currentKeyframes.length === 0) {
+        container.innerHTML =
+            '<div class="empty-frames"><strong>No facial moments extracted</strong><span>Try a clearer video with a visible face.</span></div>';
+        return;
+    }
+
+    const totalDetected = Number(facesDetected || currentKeyframes.length);
+    setText(
+        "keyframes-subtitle",
+        `Showing ${currentKeyframes.length} key moments from ${totalDetected} detected facial frames`
+    );
+
+    currentKeyframes.forEach((frame, index) => {
+        const timestamp = formatTimestamp(frameToSeconds(frame.frame_number));
+        const card = document.createElement("article");
+        card.className = "keyframe";
+
+        const seekBtn = document.createElement("button");
+        seekBtn.type = "button";
+        seekBtn.className = "keyframe-seek";
+        seekBtn.setAttribute("aria-label", `Jump video to ${timestamp}`);
+        seekBtn.addEventListener("click", () => seekVideoToFrame(frame, index));
+
+        const media = document.createElement("div");
+        media.className = "keyframe-media";
+
+        const img = document.createElement("img");
+        img.src = frame.thumbnail_url;
+        img.alt = `Face snapshot at ${timestamp}`;
+        img.loading = "lazy";
+
+        const timeBadge = document.createElement("span");
+        timeBadge.className = "keyframe-time-badge";
+        timeBadge.textContent = timestamp;
+
+        media.append(img, timeBadge);
+
+        const footer = document.createElement("div");
+        footer.className = "keyframe-footer";
+        const momentLabel = document.createElement("strong");
+        momentLabel.textContent = `Moment ${index + 1}`;
+        const claritySpan = document.createElement("span");
+        claritySpan.textContent = frame.confidence != null ? `${Number(frame.confidence).toFixed(0)}%` : "";
+        footer.append(momentLabel, claritySpan);
+
+        seekBtn.append(media, footer);
+
+        const zoomBtn = document.createElement("button");
+        zoomBtn.type = "button";
+        zoomBtn.className = "keyframe-zoom";
+        zoomBtn.setAttribute("aria-label", `Inspect moment ${index + 1} in full view`);
+        zoomBtn.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>';
+        zoomBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openFrameModal(index);
+        });
+
+        card.append(seekBtn, zoomBtn);
+        container.appendChild(card);
+    });
+}
+
 function updateResult(result) {
     currentResult = result;
     const verdict = result.verdict || "Unknown";
+    const isFake = verdict === "Fake";
     const fakeProbability = Number(result.fake_probability || 0);
     const realProbability = Number(result.real_probability ?? 1 - fakeProbability);
     const confidence = Number(result.confidence || 0);
     const meta = result.metadata || {};
     const scanMode = result.scan_mode || meta.scan_mode || "fast";
-    const numClips = Number(result.num_clips || meta.num_clips || 1);
-    const modeLabel = scanMode === "deep" ? `Deep Scan (${numClips} clips)` : `Fast Scan (${numClips} clip)`;
 
-    setText("result-subtitle", `Session ${result.session_id}`);
-    setText("fake-score", formatPercent(fakeProbability));
-    setText("real-score", formatPercent(realProbability));
-    setText("confidence-score", formatPercent(confidence));
+    currentVideoFps = Number(meta.fps || 0);
+    currentVideoDuration = Number(meta.duration_seconds || 0);
 
-    const fakeMeter = document.getElementById("fake-meter");
-    if (fakeMeter) {
-        fakeMeter.style.width = `${Math.round(fakeProbability * 100)}%`;
-        fakeMeter.className = fakeProbability >= 0.5 ? "meter-fake" : "meter-real";
+    const displayName = meta.original_filename || meta.filename || "Analyzed video";
+    setText("result-subtitle", displayName);
+    setText("confidence-score", formatPercent(confidence, 1));
+    setText("fake-score", formatPercent(fakeProbability, 1));
+    setText("real-score", formatPercent(realProbability, 1));
+    updateGauge(confidence, verdict);
+
+    const pill = document.getElementById("verdict-pill");
+    if (pill) {
+        pill.textContent = isFake ? "Likely Deepfake" : "Likely Authentic";
+        pill.className = `pill ${isFake ? "fake" : "real"}`;
     }
 
     const modeBadge = document.getElementById("result-mode-badge");
     if (modeBadge) {
-        modeBadge.textContent = scanMode === "deep" ? `DEEP · ${numClips} CLIPS` : "FAST · 1 CLIP";
+        modeBadge.textContent = scanMode === "deep" ? "Deep Scan" : "Fast Scan";
         modeBadge.className = `badge-mode mode-${scanMode}`;
         modeBadge.hidden = false;
     }
 
-    const pill = document.getElementById("verdict-pill");
-    if (pill) {
-        pill.textContent = verdict;
-        pill.className = `pill ${verdict.toLowerCase()}`;
-    }
-
-    renderClipBreakdown(result.clip_probabilities, scanMode);
-
-    setText("meta-mode", modeLabel);
-    setText("meta-frames", meta.total_frames ?? "--");
-    setText("meta-resolution", meta.width && meta.height ? `${meta.width} x ${meta.height}` : "--");
-    setText("meta-duration", meta.duration_seconds ? `${Number(meta.duration_seconds).toFixed(2)}s` : "--");
-    setText("meta-elapsed", meta.elapsed_seconds != null ? `${Number(meta.elapsed_seconds).toFixed(2)}s` : "--");
-    setText("meta-device", meta.device ? String(meta.device).toUpperCase() : "--");
-
-    if (exportJsonButton) {
-        exportJsonButton.disabled = false;
-    }
-
-    const frames = document.getElementById("keyframes");
-    if (!frames) return;
-    frames.innerHTML = "";
-    if (!result.keyframes || result.keyframes.length === 0) {
-        frames.innerHTML = '<div class="empty-frames">No keyframes extracted!</div>';
-        return;
-    }
-
+    setText("verdict-headline", isFake ? "Manipulation Detected" : "Authentic Video");
     setText(
-        "keyframes-subtitle",
-        `${result.keyframes.length} representative aligned face crops (${meta.faces_detected || result.keyframes.length} detected)`
+        "verdict-note",
+        isFake
+            ? "Facial patterns show strong indicators of synthetic alteration."
+            : "Facial patterns appear consistent with authentic video footage."
     );
 
-    result.keyframes.forEach((frame) => {
-        const item = document.createElement("article");
-        item.className = "keyframe";
+    renderClipBreakdown(result.clip_probabilities);
 
-        const button = document.createElement("button");
-        button.className = "keyframe-preview";
-        button.type = "button";
-        button.setAttribute("aria-label", `Open frame ${frame.frame_number}`);
+    setText("meta-duration", formatDuration(meta.duration_seconds));
+    setText("meta-resolution", meta.width && meta.height ? `${meta.width} × ${meta.height}` : "--");
+    setText("meta-fps", meta.fps ? `${Number(meta.fps).toFixed(1)} fps` : "--");
+    setText("meta-frames", meta.total_frames != null ? Number(meta.total_frames).toLocaleString() : "--");
+    setText(
+        "meta-faces",
+        meta.faces_detected != null
+            ? String(meta.faces_detected)
+            : meta.faces_used != null
+            ? String(meta.faces_used)
+            : "--"
+    );
+    setText("meta-elapsed", meta.elapsed_seconds != null ? `${Number(meta.elapsed_seconds).toFixed(2)} s` : "--");
 
-        const image = document.createElement("img");
-        image.src = frame.thumbnail_url;
-        image.alt = `Frame ${frame.frame_number}`;
-        button.appendChild(image);
-        button.addEventListener("click", () => openFrameModal(frame));
+    if (exportJsonButton) exportJsonButton.disabled = false;
 
-        const footer = document.createElement("footer");
-        const frameNumber = document.createElement("span");
-        frameNumber.textContent = `Frame ${frame.frame_number}`;
-        const confSpan = document.createElement("span");
-        confSpan.textContent = `${Number(frame.confidence || 0).toFixed(1)}%`;
-        footer.append(frameNumber, confSpan);
+    renderKeyframes(result.keyframes, meta.faces_detected);
+}
 
-        item.append(button, footer);
-        frames.appendChild(item);
-    });
+function showVideoInStage(srcUrl) {
+    if (preview) {
+        preview.src = srcUrl;
+        preview.style.display = "block";
+    }
+    if (dropzoneEmpty) dropzoneEmpty.style.display = "none";
+    if (changeFileButton) changeFileButton.hidden = false;
 }
 
 function selectVideoFile(file) {
     if (!file) return;
+    if (file.type && !file.type.startsWith("video/")) {
+        showError("Please choose a valid video file (MP4, MOV, AVI, MKV, or WEBM).");
+        return;
+    }
     clearError();
     selectedFile = file;
     if (sessionBanner) sessionBanner.hidden = true;
@@ -245,85 +419,82 @@ function selectVideoFile(file) {
     if (fileSize) fileSize.textContent = formatBytes(file.size);
     if (analyzeButton) analyzeButton.disabled = false;
 
-    const url = URL.createObjectURL(file);
-    if (preview) {
-        preview.src = url;
-        preview.style.display = "block";
-    }
-    if (emptyPreview) {
-        emptyPreview.style.display = "none";
-    }
+    const objectUrl = URL.createObjectURL(file);
+    showVideoInStage(objectUrl);
 }
 
 async function loadArchivedSession(sessionId) {
     try {
-        setStatus("LOADING", `Session ${sessionId}`, "running");
+        setStatus("Loading...", "running");
         const response = await fetch(`/api/session/${encodeURIComponent(sessionId)}`);
         const payload = await response.json();
         if (!response.ok || !payload.ok) {
-            throw new Error(payload.error || "Session not found.");
+            throw new Error(payload.error || "Saved analysis not found.");
         }
         const result = payload.result;
         const meta = result.metadata || {};
-        const displayName = meta.original_filename || meta.filename || result.session_id;
+        const displayName = meta.original_filename || meta.filename || "Saved video";
 
         setScanMode(result.scan_mode || "fast");
         updateResult(result);
 
         if (fileName) fileName.textContent = displayName;
-        if (fileSize) fileSize.textContent = `Archived session · ${result.session_id}`;
+        if (fileSize) fileSize.textContent = "Loaded from Archive";
 
-        if (result.video_url && preview) {
-            preview.src = result.video_url;
-            preview.style.display = "block";
-            if (emptyPreview) emptyPreview.style.display = "none";
+        if (result.video_url) {
+            showVideoInStage(result.video_url);
         }
         if (sessionBanner && sessionBannerTitle) {
-            sessionBannerTitle.textContent = `${displayName} (${result.session_id})`;
+            sessionBannerTitle.textContent = displayName;
             sessionBanner.hidden = false;
         }
-        setStatus("ARCHIVED", `Loaded ${result.session_id}`, "ready");
+        setStatus("Saved Report", "ready");
     } catch (error) {
         showError(error.message);
-        setStatus("ERROR", error.message, "error");
+        setStatus("Error", "error");
     }
 }
 
-async function fetchHealth() {
+async function checkEngineHealth() {
     try {
         const res = await fetch("/api/health");
         if (!res.ok) return;
         const data = await res.json();
-        if (data.ok && systemStatus && systemStatus.textContent === "READY") {
-            setStatus("READY", `Device: ${String(data.device || "cpu").toUpperCase()}`, "ready");
+        if (data.ok && systemStatus && systemStatus.textContent === "Ready") {
+            setStatus("Engine Ready", "ready");
         }
     } catch {
-        // Ignore transient health check failures
+        // Ignore transient health errors
     }
 }
+
+/* ── Event Listeners ─────────────────────────────────────────────────────── */
 
 modeButtons.forEach((btn) => {
     btn.addEventListener("click", () => setScanMode(btn.dataset.mode));
 });
 
-if (frameModalClose) {
-    frameModalClose.addEventListener("click", closeFrameModal);
+function triggerFilePicker() {
+    if (input) input.click();
 }
 
-if (frameModal) {
-    frameModal.addEventListener("click", (event) => {
-        if (event.target === frameModal) closeFrameModal();
+if (chooseButton) {
+    chooseButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        triggerFilePicker();
     });
 }
+if (browseInlineButton) browseInlineButton.addEventListener("click", triggerFilePicker);
+if (changeFileButton) changeFileButton.addEventListener("click", triggerFilePicker);
 
-document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && frameModal && !frameModal.hidden) {
-        closeFrameModal();
-    }
-});
-
-if (chooseButton && input) {
-    chooseButton.addEventListener("click", () => input.click());
+if (dropzoneEmpty) {
+    dropzoneEmpty.addEventListener("click", triggerFilePicker);
+    dropzoneEmpty.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            triggerFilePicker();
+        }
+    });
 }
 
 if (input) {
@@ -334,28 +505,95 @@ if (input) {
     });
 }
 
-if (form) {
-    ["dragenter", "dragover"].forEach((evtName) => {
-        form.addEventListener(evtName, (event) => {
-            event.preventDefault();
-            form.classList.add("is-dragging");
-        });
+// Full-stage & form drag-and-drop
+[videoStage, form].filter(Boolean).forEach((zone) => {
+    zone.addEventListener("dragenter", (event) => {
+        event.preventDefault();
+        dragDepth += 1;
+        if (videoStage) videoStage.classList.add("is-dragging");
+        if (dragOverlay && preview && preview.style.display === "block") {
+            dragOverlay.hidden = false;
+        }
     });
 
-    ["dragleave", "drop"].forEach((evtName) => {
-        form.addEventListener(evtName, (event) => {
-            event.preventDefault();
-            form.classList.remove("is-dragging");
-        });
+    zone.addEventListener("dragover", (event) => {
+        event.preventDefault();
     });
 
-    form.addEventListener("drop", (event) => {
+    zone.addEventListener("dragleave", (event) => {
+        event.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) {
+            if (videoStage) videoStage.classList.remove("is-dragging");
+            if (dragOverlay) dragOverlay.hidden = true;
+        }
+    });
+
+    zone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        dragDepth = 0;
+        if (videoStage) videoStage.classList.remove("is-dragging");
+        if (dragOverlay) dragOverlay.hidden = true;
         const dropped = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
         if (dropped) {
             selectVideoFile(dropped);
         }
     });
+});
 
+// Sync active keyframe card as video plays
+if (preview) {
+    preview.addEventListener("loadedmetadata", () => {
+        if (Number.isFinite(preview.duration) && preview.duration > 0) {
+            currentVideoDuration = preview.duration;
+        }
+    });
+
+    preview.addEventListener("timeupdate", () => {
+        if (!currentKeyframes.length) return;
+        const now = preview.currentTime;
+        let closestIndex = 0;
+        let closestDiff = Infinity;
+        currentKeyframes.forEach((frame, idx) => {
+            const diff = Math.abs(frameToSeconds(frame.frame_number) - now);
+            if (diff < closestDiff) {
+                closestDiff = diff;
+                closestIndex = idx;
+            }
+        });
+        setActiveKeyframe(closestIndex);
+    });
+}
+
+if (frameModalClose) frameModalClose.addEventListener("click", closeFrameModal);
+if (frameModalJump) {
+    frameModalJump.addEventListener("click", () => {
+        if (activeModalIndex >= 0 && currentKeyframes[activeModalIndex]) {
+            const idx = activeModalIndex;
+            const frame = currentKeyframes[idx];
+            closeFrameModal();
+            seekVideoToFrame(frame, idx);
+        }
+    });
+}
+if (frameModal) {
+    frameModal.addEventListener("click", (event) => {
+        if (event.target === frameModal) closeFrameModal();
+    });
+}
+
+document.addEventListener("keydown", (event) => {
+    if (!frameModal || frameModal.hidden) return;
+    if (event.key === "Escape") {
+        closeFrameModal();
+    } else if (event.key === "ArrowRight" && currentKeyframes.length > 1) {
+        openFrameModal((activeModalIndex + 1) % currentKeyframes.length);
+    } else if (event.key === "ArrowLeft" && currentKeyframes.length > 1) {
+        openFrameModal((activeModalIndex - 1 + currentKeyframes.length) % currentKeyframes.length);
+    }
+});
+
+if (form) {
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
         clearError();
@@ -368,25 +606,20 @@ if (form) {
 
         try {
             setLoading(true);
-            setStatus(
-                "RUNNING",
-                mode === "deep" ? "Deep Scan (3 clips) in progress..." : "Fast Scan (1 clip) in progress...",
-                "running"
-            );
+            setStatus(mode === "deep" ? "Deep Scanning..." : "Analyzing...", "running");
             const response = await fetch("/api/analyze", {
                 method: "POST",
                 body: data,
             });
             const payload = await response.json();
             if (!response.ok || !payload.ok) {
-                throw new Error(payload.error || "Failed to analyze video.");
+                throw new Error(payload.error || "Unable to analyze this video.");
             }
             updateResult(payload.result);
-            const elapsed = payload.result.metadata && payload.result.metadata.elapsed_seconds;
-            setStatus("DONE", elapsed != null ? `Completed in ${Number(elapsed).toFixed(2)}s` : "Completed", "ready");
+            setStatus("Complete", "ready");
         } catch (error) {
             showError(error.message);
-            setStatus("ERROR", "Analysis failed", "error");
+            setStatus("Error", "error");
         } finally {
             setLoading(false);
         }
@@ -396,11 +629,16 @@ if (form) {
 if (exportJsonButton) {
     exportJsonButton.addEventListener("click", () => {
         if (!currentResult) return;
+        const meta = currentResult.metadata || {};
+        const baseName = String(meta.original_filename || "analysis")
+            .replace(/\.[^.]+$/, "")
+            .replace(/[^A-Za-z0-9_-]+/g, "_")
+            .slice(0, 48);
         const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `deepfake_report_${currentResult.session_id || "result"}.json`;
+        link.download = `deepfake_report_${baseName || "result"}.json`;
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -413,5 +651,5 @@ const requestedSession = params.get("session");
 if (requestedSession) {
     loadArchivedSession(requestedSession);
 } else {
-    fetchHealth();
+    checkEngineHealth();
 }

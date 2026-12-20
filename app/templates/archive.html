@@ -1,32 +1,32 @@
 {% extends "base.html" %}
 
-{% block title %}Archive | Deepfake Detector{% endblock %}
+{% block title %}Archive | Deepfake Lab{% endblock %}
 
 {% block content %}
 <section class="archive-page">
-    <div class="hero archive-hero">
+    <div class="page-header">
         <div>
-            <p class="eyebrow">Session History</p>
+            <p class="eyebrow">History</p>
             <h1>Analysis Archive</h1>
-            <p class="lede">Review past video scans, inspect saved keyframes and multi-clip scores, export JSON reports, or clean up old sessions.</p>
+            <p class="lede">Reopen previous video analyses, review extracted moments, download JSON reports, or remove old records.</p>
         </div>
         <div class="archive-hero-actions">
-            <a href="{{ url_for('web.dashboard') }}" class="primary-button">New Scan</a>
-            <button id="clear-all-button" type="button" class="danger-button" disabled>Clear All</button>
+            <a href="{{ url_for('web.dashboard') }}" class="btn btn-primary">New Analysis</a>
+            <button id="clear-all-button" type="button" class="btn btn-danger" disabled>Clear All</button>
         </div>
     </div>
 
     <div class="archive-stats">
         <div class="stat-card">
-            <small>Total Scans</small>
+            <small>Total Analyzed</small>
             <strong id="stat-total">0</strong>
         </div>
         <div class="stat-card stat-fake">
-            <small>Fake Detected</small>
+            <small>Flagged as Deepfake</small>
             <strong id="stat-fake">0</strong>
         </div>
         <div class="stat-card stat-real">
-            <small>Real Verified</small>
+            <small>Verified Authentic</small>
             <strong id="stat-real">0</strong>
         </div>
     </div>
@@ -37,26 +37,26 @@
                 id="archive-search"
                 type="search"
                 class="search-input"
-                placeholder="Search by filename or session ID..."
-                aria-label="Search sessions"
+                placeholder="Search by video name..."
+                aria-label="Search past analyses"
             >
-            <select id="filter-verdict" class="filter-select" aria-label="Filter by verdict">
-                <option value="">All Verdicts</option>
-                <option value="Fake">Fake Only</option>
-                <option value="Real">Real Only</option>
+            <select id="filter-verdict" class="filter-select" aria-label="Filter by outcome">
+                <option value="">All Outcomes</option>
+                <option value="Fake">Likely Deepfake</option>
+                <option value="Real">Likely Authentic</option>
             </select>
-            <select id="filter-mode" class="filter-select" aria-label="Filter by scan mode">
+            <select id="filter-mode" class="filter-select" aria-label="Filter by analysis mode">
                 <option value="">All Modes</option>
-                <option value="fast">Fast Scan (1 clip)</option>
-                <option value="deep">Deep Scan (3 clips)</option>
+                <option value="fast">Fast Scan</option>
+                <option value="deep">Deep Scan</option>
             </select>
-            <button id="refresh-archive" type="button" class="secondary-button">Refresh</button>
+            <button id="refresh-archive" type="button" class="btn btn-secondary">Refresh</button>
         </div>
 
-        <div id="archive-toast" class="toast" hidden></div>
+        <div id="archive-toast" class="toast" role="alert" hidden></div>
 
         <div id="archive-list" class="archive-list">
-            <div class="archive-empty">Loading analysis history...</div>
+            <div class="archive-empty">Loading saved analyses...</div>
         </div>
     </section>
 </section>

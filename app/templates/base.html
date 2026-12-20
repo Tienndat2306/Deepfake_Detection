@@ -3,20 +3,58 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Deepfake Detector{% endblock %}</title>
+    <title>{% block title %}Deepfake Lab{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
     <header class="topbar">
-        <a href="{{ url_for('web.dashboard') }}" class="brand">
-            <span class="brand-mark">DF</span>
-            <span>DEEPFAKE-DETECTION</span>
-        </a>
-        <nav class="topnav" aria-label="Primary navigation">
-            <a href="{{ url_for('web.dashboard') }}" class="{% if active_page == 'dashboard' %}active{% endif %}">Dashboard</a>
-            <a href="{{ url_for('web.deepscan') }}" class="{% if active_page == 'deepscan' %}active{% endif %}">Deep Scan</a>
-            <a href="{{ url_for('web.archive') }}" class="{% if active_page == 'archive' %}active{% endif %}">Archive</a>
-        </nav>
+        <div class="topbar-inner">
+            <a href="{{ url_for('web.dashboard') }}" class="brand">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        <path d="M9 12l2 2 4-4"/>
+                    </svg>
+                </span>
+                <span class="brand-name">Deepfake Lab</span>
+            </a>
+
+            <nav class="topnav" aria-label="Primary navigation">
+                <a href="{{ url_for('web.dashboard') }}" class="{% if active_page == 'dashboard' %}active{% endif %}">
+                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="7" height="7" rx="1"/>
+                        <rect x="14" y="3" width="7" height="7" rx="1"/>
+                        <rect x="14" y="14" width="7" height="7" rx="1"/>
+                        <rect x="3" y="14" width="7" height="7" rx="1"/>
+                    </svg>
+                    <span>Dashboard</span>
+                </a>
+                <a href="{{ url_for('web.deepscan') }}" class="{% if active_page == 'deepscan' %}active{% endif %}">
+                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/>
+                        <path d="M21 21l-4.35-4.35"/>
+                        <path d="M11 8v6M8 11h6"/>
+                    </svg>
+                    <span>Deep Scan</span>
+                </a>
+                <a href="{{ url_for('web.archive') }}" class="{% if active_page == 'archive' %}active{% endif %}">
+                    <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="21 8 21 21 3 21 3 8"/>
+                        <rect x="1" y="3" width="22" height="5" rx="1"/>
+                        <line x1="10" y1="12" x2="14" y2="12"/>
+                    </svg>
+                    <span>Archive</span>
+                </a>
+            </nav>
+
+            <div class="topbar-status" aria-live="polite">
+                <span id="status-dot" class="status-dot status-ready" aria-hidden="true"></span>
+                <span id="system-status">Ready</span>
+            </div>
+        </div>
     </header>
 
     <main class="shell">
