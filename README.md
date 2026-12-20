@@ -1,11 +1,24 @@
 # Deepfake Video Detection
 
+[![CI](https://github.com/Tienndat2306/Deepfake_Detection/actions/workflows/ci.yml/badge.svg)](https://github.com/Tienndat2306/Deepfake_Detection/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.2%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Flask](https://img.shields.io/badge/Flask-3.0%2B-000000?logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 End-to-end deepfake video detection system built with PyTorch. The pipeline covers raw video face extraction with MediaPipe BlazeFace, spatial-temporal deepfake classification using **EfficientNet-B4 + Transformer**, forensic evaluation (ROC-AUC, EER, AP, confusion matrix, failure analysis), and a **Flask web demo** for single-video inference.
+
+## Table of Contents
+
+- [Architecture](#architecture)
+- [Evaluation Results](#evaluation-results)
+- [Repository Structure](#repository-structure)
+- [Quick Start](#quick-start)
+- [Dataset & Pretrained Weights](#dataset--pretrained-weights)
+- [Usage](#usage)
+- [Tech Stack](#tech-stack)
+- [Limitations & Ethical Notice](#limitations--ethical-notice)
+- [License](#license)
 
 ---
 
@@ -145,7 +158,7 @@ dataset/
 
 ### Model Checkpoint
 
-Place your trained `.pth` checkpoint (e.g., `dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth`) inside `checkpoints/`. The web demo and evaluation script automatically resolve checkpoints from `configs/train_config.yaml` (`checkpoint.save_dir: "checkpoints"`).
+Download the pretrained checkpoint from **[GitHub Releases](https://github.com/Tienndat2306/Deepfake_Detection/releases)** (or train your own using `training/train.py`) and place the `.pth` file (e.g., `dfdc_efficientnet_transformer_v1_best_epoch038_auc0_976999.pth`) inside `checkpoints/`. The web demo and evaluation script automatically resolve checkpoints from `configs/train_config.yaml` (`checkpoint.save_dir: "checkpoints"`).
 
 ---
 
@@ -236,6 +249,15 @@ pytest
 - **Computer Vision & Preprocessing:** OpenCV, MediaPipe (BlazeFace), Albumentations, Pillow
 - **Evaluation & Visualization:** scikit-learn, NumPy, Pandas, Matplotlib, Seaborn
 - **Web Backend & UI:** Flask, Werkzeug, Jinja2
+
+---
+
+## Limitations & Ethical Notice
+
+- **Research & Demonstration Only:** This project is built for academic research and portfolio demonstration; predictions should not be used as standalone legal or high-stakes forensic evidence.
+- **Face Detection Dependency:** Detection quality degrades on extreme occlusion, heavy motion blur, very low-resolution faces, or videos with multiple overlapping subjects.
+- **Threshold Calibration:** The Flask demo defaults to a decision threshold of `0.50`; deployment on new domains should recalibrate the operating threshold (e.g., EER or F1-optimal threshold) on a representative validation set.
+- **Cross-Dataset Generalization:** Reported metrics reflect held-out splits from the project dataset; generalization to unseen generation methods (e.g., newer diffusion-based face swaps or heavy social-media re-encoding) requires additional external benchmarking.
 
 ---
 
