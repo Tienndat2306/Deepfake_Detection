@@ -1,0 +1,250 @@
+const archiveList = document.getElementById("archive-list");
+const archiveToast = document.getElementById("archive-toast");
+const searchInput = document.getElementById("archive-search");
+const verdictFilter = document.getElementById("filter-verdict");
+const modeFilter = document.getElementById("filter-mode");
+const refreshButton = document.getElementById("refresh-archive");
+const clearAllButton = document.getElementById("clear-all-button");
+
+const statTotal = document.getElementById("stat-total");
+const statFake = document.getElementById("stat-fake");
+const statReal = document.getElementById("stat-real");
+
+let searchTimer = null;
+
+function showArchiveError(message) {
+    if (!archiveToast) return;
+    archiveToast.textContent = message;
+    archiveToast.hidden = false;
+}
+
+function clearArchiveError() {
+    if (!archiveToast) return;
+    archiveToast.hidden = true;
+    archiveToast.textContent = "";
+}
+
+function formatPercent(value) {
+    return `${(Number(value || 0) * 100).toFixed(1)}%`;
+}
+
+function formatDate(isoText) {
+    if (!isoText) return "--";
+    const parsed = new Date(isoText);
+    if (Number.isNaN(parsed.getTime())) return isoText;
+    return parsed.toLocaleString();
+}
+
+async function exportSessionJson(sessionId) {
+    try {
+        const res = await fetch(`/api/session/${encodeURIComponent(sessionId)}`);
+        const payload = await res.json();
+        if (!res.ok || !payload.ok) {
+            throw new Error(payload.error || "Unable to export session.");
+        }
+        const blob = new Blob([JSON.stringify(payload.result, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `deepfake_report_${sessionId}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    } catch (error) {
+        showArchiveError(error.message);
+    }
+}
+
+async function deleteSession(sessionId, filename) {
+    const confirmed = window.confirm(`Delete session "${filename}" (${sessionId}) and its uploaded video?`);
+    if (!confirmed) return;
+
+    try {
+        clearArchiveError();
+        const res = await fetch(`/api/session/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+        const payload = await res.json();
+        if (!res.ok || !payload.ok) {
+            throw new Error(payload.error || "Failed to delete session.");
+        }
+        await loadArchive();
+    } catch (error) {
+        showArchiveError(error.message);
+    }
+}
+
+function renderSessions(sessions, stats) {
+    if (statTotal) statTotal.textContent = String(stats.total ?? 0);
+    if (statFake) statFake.textContent = String(stats.fake_count ?? 0);
+    if (statReal) statReal.textContent = String(stats.real_count ?? 0);
+    if (clearAllButton) clearAllButton.disabled = (stats.total ?? 0) === 0;
+
+    if (!archiveList) return;
+    archiveList.innerHTML = "";
+
+    if (!sessions || sessions.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "archive-empty";
+        if ((stats.total ?? 0) === 0) {
+            empty.innerHTML =
+                '<p>No analysis sessions saved yet.</p><a href="/dashboard" class="primary-button">Run Your First Scan</a>';
+        } else {
+            empty.innerHTML = "<p>No sessions match your current search or filter.</p>";
+        }
+        archiveList.appendChild(empty);
+        return;
+    }
+
+    sessions.forEach((session) => {
+        const card = document.createElement("article");
+        card.className = "archive-item";
+
+        const thumbWrap = document.createElement("a");
+        thumbWrap.className = "archive-thumb";
+        thumbWrap.href = `/dashboard?session=${encodeURIComponent(session.session_id)}`;
+        if (session.thumbnail_url) {
+            const img = document.createElement("img");
+            img.src = session.thumbnail_url;
+            img.alt = session.filename;
+            thumbWrap.appendChild(img);
+        } else {
+            const placeholder = document.createElement("span");
+            placeholder.className = "thumb-placeholder";
+            placeholder.textContent = "NO FACE";
+            thumbWrap.appendChild(placeholder);
+        }
+
+        const info = document.createElement("div");
+        info.className = "archive-info";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "archive-title-row";
+
+        const title = document.createElement("a");
+        title.className = "archive-filename";
+        title.href = `/dashboard?session=${encodeURIComponent(session.session_id)}`;
+        title.textContent = session.filename;
+
+        const modeBadge = document.createElement("span");
+        modeBadge.className = `badge-mode mode-${session.scan_mode || "fast"}`;
+        modeBadge.textContent =
+            session.scan_mode === "deep"
+                ? `DEEP · ${session.num_clips || 3} CLIPS`
+                : "FAST · 1 CLIP";
+
+        titleRow.append(title, modeBadge);
+
+        const metaRow = document.createElement("div");
+        metaRow.className = "archive-meta-row";
+        const parts = [
+            `ID: ${session.session_id}`,
+            formatDate(session.created_at),
+            session.duration_seconds ? `${Number(session.duration_seconds).toFixed(1)}s` : null,
+            session.width && session.height ? `${session.width}x${session.height}` : null,
+            session.elapsed_seconds != null ? `Infer: ${Number(session.elapsed_seconds).toFixed(2)}s` : null,
+        ].filter(Boolean);
+        metaRow.textContent = parts.join("  ·  ");
+
+        const scoreRow = document.createElement("div");
+        scoreRow.className = "archive-score-row";
+
+        const verdictPill = document.createElement("span");
+        const verdictLower = String(session.verdict || "neutral").toLowerCase();
+        verdictPill.className = `pill ${verdictLower}`;
+        verdictPill.textContent = session.verdict || "UNKNOWN";
+
+        const probLabel = document.createElement("span");
+        probLabel.className = "archive-prob";
+        probLabel.textContent = `Fake: ${formatPercent(session.fake_probability)} · Conf: ${formatPercent(session.confidence)}`;
+
+        const miniMeter = document.createElement("div");
+        miniMeter.className = "mini-meter";
+        const miniFill = document.createElement("span");
+        const pct = Math.max(0, Math.min(100, Number(session.fake_probability || 0) * 100));
+        miniFill.style.width = `${pct.toFixed(1)}%`;
+        miniFill.className = pct >= 50 ? "is-fake" : "is-real";
+        miniMeter.appendChild(miniFill);
+
+        scoreRow.append(verdictPill, probLabel, miniMeter);
+        info.append(titleRow, metaRow, scoreRow);
+
+        const actions = document.createElement("div");
+        actions.className = "archive-actions";
+
+        const openLink = document.createElement("a");
+        openLink.className = "primary-button compact-btn";
+        openLink.href = `/dashboard?session=${encodeURIComponent(session.session_id)}`;
+        openLink.textContent = "View";
+
+        const exportBtn = document.createElement("button");
+        exportBtn.type = "button";
+        exportBtn.className = "secondary-button compact-btn";
+        exportBtn.textContent = "JSON";
+        exportBtn.addEventListener("click", () => exportSessionJson(session.session_id));
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "danger-button compact-btn";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.addEventListener("click", () => deleteSession(session.session_id, session.filename));
+
+        actions.append(openLink, exportBtn, deleteBtn);
+
+        card.append(thumbWrap, info, actions);
+        archiveList.appendChild(card);
+    });
+}
+
+async function loadArchive() {
+    clearArchiveError();
+    const params = new URLSearchParams();
+    if (searchInput && searchInput.value.trim()) params.set("q", searchInput.value.trim());
+    if (verdictFilter && verdictFilter.value) params.set("verdict", verdictFilter.value);
+    if (modeFilter && modeFilter.value) params.set("mode", modeFilter.value);
+
+    const query = params.toString() ? `?${params.toString()}` : "";
+    try {
+        const res = await fetch(`/api/sessions${query}`);
+        const payload = await res.json();
+        if (!res.ok || !payload.ok) {
+            throw new Error(payload.error || "Failed to load archive.");
+        }
+        renderSessions(payload.sessions || [], payload.stats || {});
+    } catch (error) {
+        showArchiveError(error.message);
+        if (archiveList) {
+            archiveList.innerHTML = '<div class="archive-empty">Could not load sessions.</div>';
+        }
+    }
+}
+
+if (searchInput) {
+    searchInput.addEventListener("input", () => {
+        if (searchTimer) clearTimeout(searchTimer);
+        searchTimer = setTimeout(loadArchive, 200);
+    });
+}
+
+if (verdictFilter) verdictFilter.addEventListener("change", loadArchive);
+if (modeFilter) modeFilter.addEventListener("change", loadArchive);
+if (refreshButton) refreshButton.addEventListener("click", loadArchive);
+
+if (clearAllButton) {
+    clearAllButton.addEventListener("click", async () => {
+        const confirmed = window.confirm("Delete ALL saved analysis sessions and uploaded videos? This cannot be undone.");
+        if (!confirmed) return;
+        try {
+            clearArchiveError();
+            const res = await fetch("/api/sessions", { method: "DELETE" });
+            const payload = await res.json();
+            if (!res.ok || !payload.ok) {
+                throw new Error(payload.error || "Failed to clear archive.");
+            }
+            await loadArchive();
+        } catch (error) {
+            showArchiveError(error.message);
+        }
+    });
+}
+
+loadArchive();

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Archive | Deepfake Detector{% endblock %}
+
+{% block content %}
+<section class="archive-page">
+    <div class="hero archive-hero">
+        <div>
+            <p class="eyebrow">Session History</p>
+            <h1>Analysis Archive</h1>
+            <p class="lede">Review past video scans, inspect saved keyframes and multi-clip scores, export JSON reports, or clean up old sessions.</p>
+        </div>
+        <div class="archive-hero-actions">
+            <a href="{{ url_for('web.dashboard') }}" class="primary-button">New Scan</a>
+            <button id="clear-all-button" type="button" class="danger-button" disabled>Clear All</button>
+        </div>
+    </div>
+
+    <div class="archive-stats">
+        <div class="stat-card">
+            <small>Total Scans</small>
+            <strong id="stat-total">0</strong>
+        </div>
+        <div class="stat-card stat-fake">
+            <small>Fake Detected</small>
+            <strong id="stat-fake">0</strong>
+        </div>
+        <div class="stat-card stat-real">
+            <small>Real Verified</small>
+            <strong id="stat-real">0</strong>
+        </div>
+    </div>
+
+    <section class="panel">
+        <div class="archive-toolbar">
+            <input
+                id="archive-search"
+                type="search"
+                class="search-input"
+                placeholder="Search by filename or session ID..."
+                aria-label="Search sessions"
+            >
+            <select id="filter-verdict" class="filter-select" aria-label="Filter by verdict">
+                <option value="">All Verdicts</option>
+                <option value="Fake">Fake Only</option>
+                <option value="Real">Real Only</option>
+            </select>
+            <select id="filter-mode" class="filter-select" aria-label="Filter by scan mode">
+                <option value="">All Modes</option>
+                <option value="fast">Fast Scan (1 clip)</option>
+                <option value="deep">Deep Scan (3 clips)</option>
+            </select>
+            <button id="refresh-archive" type="button" class="secondary-button">Refresh</button>
+        </div>
+
+        <div id="archive-toast" class="toast" hidden></div>
+
+        <div id="archive-list" class="archive-list">
+            <div class="archive-empty">Loading analysis history...</div>
+        </div>
+    </section>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/archive.js') }}"></script>
+{% endblock %}

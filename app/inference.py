@@ -6,21 +6,35 @@ import hashlib
 import json
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import cv2
 import numpy as np
 import torch
 import yaml
-from torch.cuda.amp import autocast
 
 from data.augmentation import get_val_clip_transform
 from evaluation.evaluate import infer_feat_dim, resolve_checkpoint_path
-from inference.predict import preprocess_frame_for_inference
 from models.deepfake_model import DeepfakeDetector
 from preprocess.face_detector import FaceDetector
 from preprocess.video_utils import get_video_info, read_frames_by_indices, sample_frame_indices
+
+SCAN_MODES: dict[str, dict[str, Any]] = {
+    "fast": {
+        "label": "Fast Scan",
+        "num_clips": 1,
+        "candidate_multiplier": 2,
+        "min_candidates": 20,
+    },
+    "deep": {
+        "label": "Deep Scan",
+        "num_clips": 3,
+        "candidate_multiplier": 2,
+        "min_candidates": 45,
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -49,6 +63,61 @@ class DeepfakeInferenceService:
         self.face_detector: FaceDetector | None = None
         self.checkpoint_path: Path | None = None
         self.checkpoint_meta: dict[str, Any] = {}
+
+    @staticmethod
+    def normalize_scan_mode(scan_mode: str | None) -> str:
+        mode = (scan_mode or "fast").strip().lower()
+        if mode not in SCAN_MODES:
+            allowed = ", ".join(sorted(SCAN_MODES))
+            raise ValueError(f"Unsupported scan_mode '{scan_mode}'. Choose one of: {allowed}.")
+        return mode
+
+    @staticmethod
+    def _tile_items(items: Sequence[Any], target_len: int) -> list[Any]:
+        n = len(items)
+        if n == 0:
+            raise ValueError("Cannot tile empty sequence.")
+        if n >= target_len:
+            return list(items)
+        return [items[i % n] for i in range(target_len)]
+
+    @classmethod
+    def _build_clips(
+        cls,
+        crops: Sequence[np.ndarray],
+        num_frames: int,
+        num_clips: int,
+    ) -> list[list[np.ndarray]]:
+        """Build 1 uniform clip (Fast) or N temporal start/mid/end clips (Deep)."""
+        total = len(crops)
+        if total == 0:
+            raise ValueError("No face crops available to build clips.")
+
+        if num_clips <= 1:
+            if total <= num_frames:
+                return [cls._tile_items(crops, num_frames)]
+            indices = np.linspace(0, total - 1, num=num_frames)
+            indices = np.clip(np.rint(indices).astype(np.int64), 0, total - 1)
+            return [[crops[int(idx)] for idx in indices.tolist()]]
+
+        if total < num_frames:
+            tiled = cls._tile_items(crops, num_frames)
+            return [list(tiled) for _ in range(num_clips)]
+
+        max_start = total - num_frames
+        starts = np.linspace(0, max_start, num=num_clips)
+        clips: list[list[np.ndarray]] = []
+        for raw_start in starts:
+            start = int(round(float(raw_start)))
+            clips.append(list(crops[start : start + num_frames]))
+        return clips
+
+    @staticmethod
+    def _select_representative_indices(total: int, max_items: int) -> list[int]:
+        if total <= max_items:
+            return list(range(total))
+        indices = np.linspace(0, total - 1, num=max_items)
+        return sorted({int(np.clip(round(float(i)), 0, total - 1)) for i in indices})
 
     def _resolve_device(self, requested: str | None) -> torch.device:
         if requested and requested.startswith("cuda") and torch.cuda.is_available():
@@ -116,8 +185,17 @@ class DeepfakeInferenceService:
         )
         return self.face_detector
 
-    def analyze_video(self, video_path: Path, output_dir: Path) -> dict[str, Any]:
+    def analyze_video(
+        self,
+        video_path: Path,
+        output_dir: Path,
+        scan_mode: str = "fast",
+        original_filename: str | None = None,
+    ) -> dict[str, Any]:
         started = time.time()
+        mode = self.normalize_scan_mode(scan_mode)
+        mode_cfg = SCAN_MODES[mode]
+        num_clips = int(mode_cfg["num_clips"])
         output_dir.mkdir(parents=True, exist_ok=True)
 
         model = self._load_model()
@@ -132,12 +210,15 @@ class DeepfakeInferenceService:
         if total_frames <= 0:
             raise RuntimeError("Video khong doc duoc frame hop le.")
 
-        candidate_count = max(num_frames * 3, num_frames)
+        desired_candidates = max(
+            num_frames * num_clips * int(mode_cfg["candidate_multiplier"]),
+            int(mode_cfg["min_candidates"]),
+        )
+        candidate_count = min(total_frames, desired_candidates)
         frame_indices = sample_frame_indices(total_frames, candidate_count, mode="uniform")
         sampled = read_frames_by_indices(video_path, frame_indices)
 
-        crops: list[np.ndarray] = []
-        keyframes: list[dict[str, Any]] = []
+        detected_records: list[dict[str, Any]] = []
         for frame_idx, frame_bgr in sampled:
             rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             detection = detector.detect(rgb)
@@ -151,42 +232,67 @@ class DeepfakeInferenceService:
             )
             if crop is None:
                 continue
-            crops.append(crop)
-            thumb_name = f"frame_{len(crops):03d}_{int(frame_idx):06d}.jpg"
-            thumb_path = output_dir / thumb_name
-            cv2.imwrite(str(thumb_path), crop)
-            keyframes.append(
+            detected_records.append(
                 {
-                    "id": len(crops),
                     "frame_number": int(frame_idx),
-                    "thumbnail_url": f"/static/uploads/{output_dir.name}/{thumb_name}",
+                    "crop": crop,
                     "confidence": round(detector.get_detection_score(detection) * 100, 1),
-                    "has_artifact": False,
                 }
             )
-            if len(crops) >= num_frames:
-                break
 
-        if not crops:
+        if not detected_records:
             raise RuntimeError("Khong detect duoc khuon mat nao trong video.")
-        while len(crops) < num_frames:
-            crops.append(crops[len(crops) % len(keyframes)])
 
-        clip = get_val_clip_transform(img_size=img_size)(crops[:num_frames]).unsqueeze(0)
-        clip = clip.to(self.device, non_blocking=True)
+        all_crops = [rec["crop"] for rec in detected_records]
+        clips = self._build_clips(all_crops, num_frames=num_frames, num_clips=num_clips)
+
+        transform = get_val_clip_transform(img_size=img_size)
+        clip_batch = torch.stack([transform(clip_crops) for clip_crops in clips], dim=0)
+        clip_batch = clip_batch.to(self.device, non_blocking=True)
+
         with torch.no_grad():
-            with autocast(enabled=self.device.type == "cuda"):
-                logit = model(clip).view(-1)[0]
-            fake_probability = float(torch.sigmoid(logit.float()).cpu().item())
+            with torch.amp.autocast(
+                device_type=self.device.type,
+                enabled=self.device.type == "cuda",
+            ):
+                logits = model(clip_batch).view(-1)
+            clip_probs = [
+                round(float(p), 6)
+                for p in torch.sigmoid(logits.float()).cpu().tolist()
+            ]
 
+        fake_probability = float(np.mean(clip_probs))
         verdict = "Fake" if fake_probability >= 0.5 else "Real"
         confidence = fake_probability if verdict == "Fake" else 1.0 - fake_probability
-        for frame in keyframes:
-            frame["has_artifact"] = verdict == "Fake" and fake_probability >= 0.65
+
+        # Save up to 10 representative face thumbnails spanning the whole video
+        keyframe_indices = self._select_representative_indices(len(detected_records), max_items=10)
+        keyframes: list[dict[str, Any]] = []
+        for idx_pos, rec_idx in enumerate(keyframe_indices, start=1):
+            rec = detected_records[rec_idx]
+            thumb_name = f"frame_{idx_pos:03d}_{rec['frame_number']:06d}.jpg"
+            thumb_path = output_dir / thumb_name
+            cv2.imwrite(str(thumb_path), rec["crop"])
+            keyframes.append(
+                {
+                    "id": idx_pos,
+                    "frame_number": rec["frame_number"],
+                    "thumbnail_url": f"/static/uploads/{output_dir.name}/{thumb_name}",
+                    "confidence": rec["confidence"],
+                    "has_artifact": verdict == "Fake" and fake_probability >= 0.65,
+                }
+            )
 
         file_hash = self._sha256(video_path)
+        created_at = datetime.now().isoformat(timespec="seconds")
+        display_name = original_filename or video_path.name
         result = {
             "session_id": output_dir.name,
+            "created_at": created_at,
+            "scan_mode": mode,
+            "scan_mode_label": mode_cfg["label"],
+            "num_clips": len(clip_probs),
+            "clip_probabilities": clip_probs,
             "verdict": verdict,
             "fake_probability": round(fake_probability, 6),
             "real_probability": round(1.0 - fake_probability, 6),
@@ -196,13 +302,17 @@ class DeepfakeInferenceService:
             "keyframes": keyframes,
             "metadata": {
                 "sha256": file_hash,
+                "original_filename": display_name,
                 "filename": video_path.name,
                 "total_frames": total_frames,
                 "fps": float(video_info.get("fps", 0.0)),
                 "width": int(video_info.get("width", 0)),
                 "height": int(video_info.get("height", 0)),
                 "duration_seconds": float(video_info.get("duration_seconds", 0.0)),
-                "faces_used": min(len(crops), num_frames),
+                "scan_mode": mode,
+                "num_clips": len(clip_probs),
+                "faces_detected": len(detected_records),
+                "faces_used": num_frames * len(clip_probs),
                 "device": str(self.device),
                 "checkpoint": str(self.checkpoint_path),
                 "checkpoint_epoch": self.checkpoint_meta.get("epoch"),

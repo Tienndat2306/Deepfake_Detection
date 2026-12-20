@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import uuid
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from flask import Blueprint, current_app, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
 from werkzeug.utils import secure_filename
 
 bp = Blueprint("web", __name__)
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".mp4v"}
+VALID_SCAN_MODES = {"fast", "deep"}
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 _service = None
 
 
@@ -25,9 +31,153 @@ def _get_service():
     return _service
 
 
-def _default_context(active_page: str = "dashboard") -> dict:
+def _upload_dir() -> Path:
+    return Path(current_app.config["UPLOAD_FOLDER"]).resolve()
+
+
+def _validate_session_id(session_id: str) -> str | None:
+    if not session_id or not SESSION_ID_RE.fullmatch(session_id):
+        return None
+    return session_id
+
+
+def _safe_session_dir(upload_dir: Path, session_id: str) -> Path | None:
+    safe_id = _validate_session_id(session_id)
+    if safe_id is None:
+        return None
+    candidate = (upload_dir / safe_id).resolve()
+    if candidate.parent != upload_dir:
+        return None
+    return candidate
+
+
+def _extract_display_filename(session_id: str, meta: dict[str, Any]) -> str:
+    original = str(meta.get("original_filename") or "").strip()
+    if original:
+        return original
+    stored = str(meta.get("filename") or "").strip()
+    prefix = f"{session_id}_"
+    if stored.startswith(prefix) and len(stored) > len(prefix):
+        return stored[len(prefix) :]
+    return stored or session_id
+
+
+def _normalize_session_payload(result_path: Path, raw: dict[str, Any]) -> dict[str, Any]:
+    """Ensure legacy and new result.json files expose a consistent schema."""
+    session_id = str(raw.get("session_id") or result_path.parent.name)
+    meta = dict(raw.get("metadata") or {})
+    scan_mode = str(raw.get("scan_mode") or meta.get("scan_mode") or "fast").lower()
+    if scan_mode not in VALID_SCAN_MODES:
+        scan_mode = "fast"
+
+    clip_probs = raw.get("clip_probabilities")
+    if not isinstance(clip_probs, list) or not clip_probs:
+        clip_probs = [round(float(raw.get("fake_probability", 0.0)), 6)]
+    num_clips = int(raw.get("num_clips") or meta.get("num_clips") or len(clip_probs))
+
+    created_at = raw.get("created_at")
+    if not created_at:
+        created_at = datetime.fromtimestamp(result_path.stat().st_mtime).isoformat(
+            timespec="seconds"
+        )
+
+    display_name = _extract_display_filename(session_id, meta)
+    meta.setdefault("original_filename", display_name)
+    meta.setdefault("scan_mode", scan_mode)
+    meta.setdefault("num_clips", num_clips)
+
+    normalized = dict(raw)
+    normalized["session_id"] = session_id
+    normalized["created_at"] = created_at
+    normalized["scan_mode"] = scan_mode
+    normalized["scan_mode_label"] = "Deep Scan" if scan_mode == "deep" else "Fast Scan"
+    normalized["num_clips"] = num_clips
+    normalized["clip_probabilities"] = clip_probs
+    normalized["metadata"] = meta
+    return normalized
+
+
+def _session_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    meta = payload.get("metadata") or {}
+    keyframes = payload.get("keyframes") or []
+    thumbnail_url = keyframes[0].get("thumbnail_url", "") if keyframes else ""
+    return {
+        "session_id": payload["session_id"],
+        "created_at": payload["created_at"],
+        "filename": meta.get("original_filename") or meta.get("filename") or payload["session_id"],
+        "verdict": payload.get("verdict", "Unknown"),
+        "fake_probability": float(payload.get("fake_probability", 0.0)),
+        "real_probability": float(payload.get("real_probability", 0.0)),
+        "confidence": float(payload.get("confidence", 0.0)),
+        "scan_mode": payload["scan_mode"],
+        "scan_mode_label": payload["scan_mode_label"],
+        "num_clips": payload["num_clips"],
+        "clip_probabilities": payload["clip_probabilities"],
+        "thumbnail_url": thumbnail_url,
+        "video_url": payload.get("video_url", ""),
+        "duration_seconds": float(meta.get("duration_seconds", 0.0)),
+        "width": int(meta.get("width", 0)),
+        "height": int(meta.get("height", 0)),
+        "elapsed_seconds": meta.get("elapsed_seconds"),
+        "device": meta.get("device", ""),
+        "keyframe_count": len(keyframes),
+    }
+
+
+def _list_all_sessions(upload_dir: Path) -> list[dict[str, Any]]:
+    if not upload_dir.exists():
+        return []
+    items: list[tuple[float, dict[str, Any]]] = []
+    for entry in upload_dir.iterdir():
+        if not entry.is_dir():
+            continue
+        if _validate_session_id(entry.name) is None:
+            continue
+        result_path = entry / "result.json"
+        if not result_path.is_file():
+            continue
+        try:
+            with result_path.open("r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if not isinstance(raw, dict):
+                continue
+            payload = _normalize_session_payload(result_path, raw)
+            summary = _session_summary(payload)
+            try:
+                sort_ts = datetime.fromisoformat(summary["created_at"]).timestamp()
+            except ValueError:
+                sort_ts = result_path.stat().st_mtime
+            items.append((sort_ts, summary))
+        except (OSError, json.JSONDecodeError, ValueError):
+            continue
+
+    items.sort(key=lambda pair: pair[0], reverse=True)
+    return [summary for _ts, summary in items]
+
+
+def _delete_session_files(upload_dir: Path, session_id: str) -> bool:
+    session_dir = _safe_session_dir(upload_dir, session_id)
+    if session_dir is None:
+        return False
+
+    deleted = False
+    if session_dir.exists() and session_dir.is_dir():
+        shutil.rmtree(session_dir)
+        deleted = True
+
+    prefix = f"{session_id}_"
+    if upload_dir.exists():
+        for entry in upload_dir.iterdir():
+            if entry.is_file() and entry.name.startswith(prefix):
+                entry.unlink(missing_ok=True)
+                deleted = True
+    return deleted
+
+
+def _default_context(active_page: str = "dashboard", default_scan_mode: str = "fast") -> dict:
     return {
         "active_page": active_page,
+        "default_scan_mode": default_scan_mode,
         "session_id": "ready",
         "analysis_status": "READY",
         "engine_status": "IDLE",
@@ -41,27 +191,23 @@ def _default_context(active_page: str = "dashboard") -> dict:
 @bp.route("/")
 @bp.route("/dashboard")
 def dashboard():
-    return render_template("index.html", **_default_context("dashboard"))
-
-
-@bp.route("/forensics")
-def forensics():
-    return render_template("index.html", **_default_context("forensics"))
+    return render_template("index.html", **_default_context("dashboard", "fast"))
 
 
 @bp.route("/deepscan")
 def deepscan():
-    return render_template("index.html", **_default_context("deepscan"))
-
-
-@bp.route("/network")
-def network():
-    return render_template("index.html", **_default_context("network"))
+    return render_template("index.html", **_default_context("deepscan", "deep"))
 
 
 @bp.route("/archive")
 def archive():
-    return render_template("index.html", **_default_context("archive"))
+    return render_template("archive.html", active_page="archive")
+
+
+@bp.route("/forensics")
+@bp.route("/network")
+def legacy_redirect():
+    return redirect(url_for("web.dashboard"))
 
 
 @bp.route("/api/health")
@@ -73,6 +219,7 @@ def health():
             "device": str(service.device),
             "config": str(service.config_path),
             "model_loaded": service.model is not None,
+            "scan_modes": sorted(VALID_SCAN_MODES),
         }
     )
 
@@ -83,12 +230,24 @@ def analyze():
     if uploaded is None or uploaded.filename == "":
         return jsonify({"ok": False, "error": "Please select a video file."}), 400
 
+    scan_mode = (request.form.get("scan_mode") or "fast").strip().lower()
+    if scan_mode not in VALID_SCAN_MODES:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": f"Invalid scan_mode '{scan_mode}'. Use 'fast' or 'deep'.",
+                }
+            ),
+            400,
+        )
+
     original_name = secure_filename(uploaded.filename)
     suffix = Path(original_name).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         return jsonify({"ok": False, "error": f"File format {suffix} is not supported."}), 400
 
-    upload_dir = Path(current_app.config["UPLOAD_FOLDER"])
+    upload_dir = _upload_dir()
     upload_dir.mkdir(parents=True, exist_ok=True)
     session_id = uuid.uuid4().hex[:12]
     stored_name = f"{session_id}_{original_name}"
@@ -97,8 +256,16 @@ def analyze():
     uploaded.save(video_path)
 
     try:
-        result = _get_service().analyze_video(video_path=video_path, output_dir=session_dir)
+        result = _get_service().analyze_video(
+            video_path=video_path,
+            output_dir=session_dir,
+            scan_mode=scan_mode,
+            original_filename=original_name,
+        )
     except Exception as exc:
+        video_path.unlink(missing_ok=True)
+        if session_dir.exists():
+            shutil.rmtree(session_dir, ignore_errors=True)
         return jsonify({"ok": False, "error": str(exc)}), 500
 
     result["video_url"] = f"/static/uploads/{stored_name}"
@@ -107,11 +274,77 @@ def analyze():
     return jsonify({"ok": True, "result": result})
 
 
-@bp.route("/api/session/<session_id>")
+@bp.route("/api/sessions", methods=["GET"])
+def list_sessions():
+    upload_dir = _upload_dir()
+    all_sessions = _list_all_sessions(upload_dir)
+
+    verdict_filter = (request.args.get("verdict") or "").strip().lower()
+    mode_filter = (request.args.get("mode") or "").strip().lower()
+    query = (request.args.get("q") or "").strip().lower()
+
+    filtered = all_sessions
+    if verdict_filter in {"fake", "real"}:
+        filtered = [s for s in filtered if s["verdict"].lower() == verdict_filter]
+    if mode_filter in VALID_SCAN_MODES:
+        filtered = [s for s in filtered if s["scan_mode"] == mode_filter]
+    if query:
+        filtered = [
+            s
+            for s in filtered
+            if query in s["filename"].lower() or query in s["session_id"].lower()
+        ]
+
+    fake_count = sum(1 for s in all_sessions if s["verdict"].lower() == "fake")
+    real_count = sum(1 for s in all_sessions if s["verdict"].lower() == "real")
+    return jsonify(
+        {
+            "ok": True,
+            "stats": {
+                "total": len(all_sessions),
+                "fake_count": fake_count,
+                "real_count": real_count,
+                "filtered_count": len(filtered),
+            },
+            "sessions": filtered,
+        }
+    )
+
+
+@bp.route("/api/sessions", methods=["DELETE"])
+def clear_sessions():
+    upload_dir = _upload_dir()
+    sessions = _list_all_sessions(upload_dir)
+    deleted_count = 0
+    for item in sessions:
+        if _delete_session_files(upload_dir, item["session_id"]):
+            deleted_count += 1
+    return jsonify({"ok": True, "deleted_count": deleted_count})
+
+
+@bp.route("/api/session/<session_id>", methods=["GET"])
 def session_result(session_id: str):
-    safe_session = secure_filename(session_id)
-    result_path = Path(current_app.config["UPLOAD_FOLDER"]) / safe_session / "result.json"
-    if not result_path.exists():
-        return jsonify({"ok": False, "error": "Khong tim thay session."}), 404
+    upload_dir = _upload_dir()
+    session_dir = _safe_session_dir(upload_dir, session_id)
+    if session_dir is None:
+        return jsonify({"ok": False, "error": "Invalid session ID."}), 400
+
+    result_path = session_dir / "result.json"
+    if not result_path.is_file():
+        return jsonify({"ok": False, "error": "Session not found."}), 404
+
     with result_path.open("r", encoding="utf-8") as f:
-        return jsonify({"ok": True, "result": json.load(f)})
+        raw = json.load(f)
+    payload = _normalize_session_payload(result_path, raw)
+    return jsonify({"ok": True, "result": payload})
+
+
+@bp.route("/api/session/<session_id>", methods=["DELETE"])
+def delete_session(session_id: str):
+    upload_dir = _upload_dir()
+    if _validate_session_id(session_id) is None:
+        return jsonify({"ok": False, "error": "Invalid session ID."}), 400
+    deleted = _delete_session_files(upload_dir, session_id)
+    if not deleted:
+        return jsonify({"ok": False, "error": "Session not found."}), 404
+    return jsonify({"ok": True, "deleted": session_id})

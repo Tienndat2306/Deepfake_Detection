@@ -224,16 +224,19 @@ Exports metrics summary, ROC curve, confusion matrix, and top-k false positive /
 python app.py
 ```
 
-Open `http://127.0.0.1:5000` in your browser to upload a video and inspect predicted Real/Fake probability, confidence score, and extracted face keyframes.
+Open `http://127.0.0.1:5000` in your browser to upload a video (with **Fast Scan** 1-clip or **Deep Scan** 3-clip multi-clip averaging), inspect Real/Fake probabilities, per-clip breakdown, and extracted face keyframes, or browse past analyses in `/archive`.
 
 ![Web Demo Dashboard](docs/images/dashboard.png)
 
 | Endpoint | Method | Description |
 | :--- | :---: | :--- |
-| `/` or `/dashboard` | `GET` | Interactive web UI |
-| `/api/health` | `GET` | Service status, active device, and model load state |
-| `/api/analyze` | `POST` | Upload video (`multipart/form-data`, field `video`) and run inference |
-| `/api/session/<session_id>` | `GET` | Retrieve saved JSON analysis result by session ID |
+| `/` or `/dashboard` | `GET` | Interactive web UI (Fast Scan default; supports `?session=<id>` review) |
+| `/deepscan` | `GET` | Interactive web UI pre-selected to Deep Scan (3 clips) |
+| `/archive` | `GET` | Analysis history page (search, filter, view, export JSON, delete) |
+| `/api/health` | `GET` | Service status, active device, and supported scan modes |
+| `/api/analyze` | `POST` | Upload video (`video`, optional `scan_mode=fast\|deep`) and run inference |
+| `/api/sessions` | `GET` / `DELETE` | List/filter saved analysis sessions or clear all history |
+| `/api/session/<session_id>` | `GET` / `DELETE` | Load or delete a specific analysis session and its uploaded video |
 
 ### 6. Run Tests
 

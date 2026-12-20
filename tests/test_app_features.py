@@ -1,0 +1,268 @@
+"""Tests for Fast/Deep Scan multi-clip logic and Archive session management APIs."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from app import create_app
+from app.inference import DeepfakeInferenceService
+
+
+def test_build_clips_fast_and_deep_modes() -> None:
+    crops_30 = [np.full((8, 8, 3), i, dtype=np.uint8) for i in range(30)]
+
+    fast_clips = DeepfakeInferenceService._build_clips(crops_30, num_frames=10, num_clips=1)
+    assert len(fast_clips) == 1
+    assert len(fast_clips[0]) == 10
+    assert int(fast_clips[0][0][0, 0, 0]) == 0
+    assert int(fast_clips[0][-1][0, 0, 0]) == 29
+
+    deep_clips = DeepfakeInferenceService._build_clips(crops_30, num_frames=10, num_clips=3)
+    assert len(deep_clips) == 3
+    assert all(len(clip) == 10 for clip in deep_clips)
+    # Start, middle, and end windows
+    assert int(deep_clips[0][0][0, 0, 0]) == 0
+    assert int(deep_clips[1][0][0, 0, 0]) == 10
+    assert int(deep_clips[2][0][0, 0, 0]) == 20
+
+    # Short video fallback (< num_frames) tiles cleanly without crashing
+    crops_4 = [np.full((8, 8, 3), i, dtype=np.uint8) for i in range(4)]
+    deep_short = DeepfakeInferenceService._build_clips(crops_4, num_frames=10, num_clips=3)
+    assert len(deep_short) == 3
+    assert all(len(clip) == 10 for clip in deep_short)
+
+
+def test_normalize_scan_mode() -> None:
+    assert DeepfakeInferenceService.normalize_scan_mode(None) == "fast"
+    assert DeepfakeInferenceService.normalize_scan_mode("FAST") == "fast"
+    assert DeepfakeInferenceService.normalize_scan_mode("deep") == "deep"
+    with pytest.raises(ValueError):
+        DeepfakeInferenceService.normalize_scan_mode("ultra")
+
+
+def _seed_session(
+    upload_dir: Path,
+    session_id: str,
+    filename: str,
+    verdict: str,
+    fake_prob: float,
+    scan_mode: str = "fast",
+    created_at: str | None = "2026-12-20T10:00:00",
+) -> None:
+    session_dir = upload_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    video_file = upload_dir / f"{session_id}_{filename}"
+    video_file.write_bytes(b"dummy-video")
+
+    payload: dict[str, Any] = {
+        "session_id": session_id,
+        "verdict": verdict,
+        "fake_probability": fake_prob,
+        "real_probability": round(1.0 - fake_prob, 6),
+        "confidence": fake_prob if verdict == "Fake" else round(1.0 - fake_prob, 6),
+        "threshold": 0.5,
+        "video_url": f"/static/uploads/{video_file.name}",
+        "keyframes": [
+            {
+                "id": 1,
+                "frame_number": 0,
+                "thumbnail_url": f"/static/uploads/{session_id}/frame_001_000000.jpg",
+                "confidence": 96.5,
+                "has_artifact": verdict == "Fake",
+            }
+        ],
+        "metadata": {
+            "filename": video_file.name,
+            "total_frames": 120,
+            "fps": 30.0,
+            "width": 1280,
+            "height": 720,
+            "duration_seconds": 4.0,
+            "elapsed_seconds": 1.25,
+            "device": "cpu",
+        },
+    }
+    if created_at is not None:
+        payload["created_at"] = created_at
+        payload["scan_mode"] = scan_mode
+        payload["num_clips"] = 3 if scan_mode == "deep" else 1
+        payload["clip_probabilities"] = (
+            [fake_prob, fake_prob, fake_prob] if scan_mode == "deep" else [fake_prob]
+        )
+        payload["metadata"]["original_filename"] = filename
+        payload["metadata"]["scan_mode"] = scan_mode
+        payload["metadata"]["num_clips"] = payload["num_clips"]
+
+    with (session_dir / "result.json").open("w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+
+def test_pages_and_archive_crud_lifecycle(tmp_path: Path) -> None:
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir()
+    (upload_dir / ".gitkeep").write_text("", encoding="utf-8")
+
+    # Seed one deep-scan Fake session and one legacy (no created_at/scan_mode) Real session
+    _seed_session(
+        upload_dir,
+        session_id="aaaa11112222",
+        filename="suspect_clip.mp4",
+        verdict="Fake",
+        fake_prob=0.91,
+        scan_mode="deep",
+        created_at="2026-12-20T12:00:00",
+    )
+    _seed_session(
+        upload_dir,
+        session_id="bbbb33334444",
+        filename="authentic_talk.mp4",
+        verdict="Real",
+        fake_prob=0.08,
+        scan_mode="fast",
+        created_at=None,
+    )
+
+    flask_app = create_app()
+    flask_app.config.update(TESTING=True, UPLOAD_FOLDER=str(upload_dir))
+    client = flask_app.test_client()
+
+    # Pages render with expected modes
+    dash = client.get("/dashboard")
+    assert dash.status_code == 200
+    assert b'data-default-mode="fast"' in dash.data
+
+    deep = client.get("/deepscan")
+    assert deep.status_code == 200
+    assert b'data-default-mode="deep"' in deep.data
+
+    arch = client.get("/archive")
+    assert arch.status_code == 200
+    assert b"Analysis Archive" in arch.data
+
+    # List all sessions + stats
+    res = client.get("/api/sessions")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["ok"] is True
+    assert data["stats"] == {"total": 2, "fake_count": 1, "real_count": 1, "filtered_count": 2}
+    assert len(data["sessions"]) == 2
+
+    # Filters: verdict, mode, search query
+    res_fake = client.get("/api/sessions?verdict=Fake&mode=deep")
+    assert len(res_fake.get_json()["sessions"]) == 1
+    assert res_fake.get_json()["sessions"][0]["session_id"] == "aaaa11112222"
+
+    res_search = client.get("/api/sessions?q=authentic")
+    assert len(res_search.get_json()["sessions"]) == 1
+    assert res_search.get_json()["sessions"][0]["session_id"] == "bbbb33334444"
+    assert res_search.get_json()["sessions"][0]["filename"] == "authentic_talk.mp4"
+
+    # Retrieve single legacy session (normalized)
+    res_one = client.get("/api/session/bbbb33334444")
+    assert res_one.status_code == 200
+    one = res_one.get_json()["result"]
+    assert one["scan_mode"] == "fast"
+    assert one["num_clips"] == 1
+    assert one["metadata"]["original_filename"] == "authentic_talk.mp4"
+
+    # Reject invalid session ID
+    assert client.get("/api/session/..bad").status_code == 400
+    assert client.delete("/api/session/..bad").status_code == 400
+
+    # Delete single session removes folder & video file, preserves .gitkeep
+    res_del = client.delete("/api/session/aaaa11112222")
+    assert res_del.status_code == 200
+    assert not (upload_dir / "aaaa11112222").exists()
+    assert not (upload_dir / "aaaa11112222_suspect_clip.mp4").exists()
+    assert (upload_dir / ".gitkeep").exists()
+
+    # Clear remaining sessions
+    res_clear = client.delete("/api/sessions")
+    assert res_clear.status_code == 200
+    assert res_clear.get_json()["deleted_count"] == 1
+    assert (upload_dir / ".gitkeep").exists()
+    assert client.get("/api/sessions").get_json()["stats"]["total"] == 0
+
+
+def test_analyze_endpoint_forwards_scan_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.routes as routes_mod
+
+    upload_dir = tmp_path / "uploads"
+    upload_dir.mkdir()
+    captured: dict[str, Any] = {}
+
+    class StubService:
+        device = "cpu"
+        config_path = Path("configs/train_config.yaml")
+        model = None
+
+        def analyze_video(
+            self,
+            video_path: Path,
+            output_dir: Path,
+            scan_mode: str = "fast",
+            original_filename: str | None = None,
+        ) -> dict[str, Any]:
+            captured["scan_mode"] = scan_mode
+            captured["original_filename"] = original_filename
+            output_dir.mkdir(parents=True, exist_ok=True)
+            return {
+                "session_id": output_dir.name,
+                "created_at": "2026-12-20T12:30:00",
+                "scan_mode": scan_mode,
+                "scan_mode_label": "Deep Scan" if scan_mode == "deep" else "Fast Scan",
+                "num_clips": 3 if scan_mode == "deep" else 1,
+                "clip_probabilities": [0.81, 0.85, 0.79] if scan_mode == "deep" else [0.82],
+                "verdict": "Fake",
+                "fake_probability": 0.816667,
+                "real_probability": 0.183333,
+                "confidence": 0.816667,
+                "threshold": 0.5,
+                "video_url": "",
+                "keyframes": [],
+                "metadata": {
+                    "original_filename": original_filename or video_path.name,
+                    "filename": video_path.name,
+                    "scan_mode": scan_mode,
+                    "num_clips": 3 if scan_mode == "deep" else 1,
+                },
+            }
+
+    monkeypatch.setattr(routes_mod, "_get_service", lambda: StubService())
+
+    flask_app = create_app()
+    flask_app.config.update(TESTING=True, UPLOAD_FOLDER=str(upload_dir))
+    client = flask_app.test_client()
+
+    # Invalid scan_mode is rejected cleanly
+    bad = client.post(
+        "/api/analyze",
+        data={"video": (io.BytesIO(b"fakebytes"), "demo.mp4"), "scan_mode": "invalid"},
+        content_type="multipart/form-data",
+    )
+    assert bad.status_code == 400
+
+    # Deep scan succeeds and persists into Archive
+    ok = client.post(
+        "/api/analyze",
+        data={"video": (io.BytesIO(b"fakebytes"), "demo.mp4"), "scan_mode": "deep"},
+        content_type="multipart/form-data",
+    )
+    assert ok.status_code == 200
+    payload = ok.get_json()
+    assert payload["ok"] is True
+    assert captured["scan_mode"] == "deep"
+    assert payload["result"]["num_clips"] == 3
+    assert len(payload["result"]["clip_probabilities"]) == 3
+
+    listed = client.get("/api/sessions").get_json()
+    assert listed["stats"]["total"] == 1
+    assert listed["sessions"][0]["scan_mode"] == "deep"

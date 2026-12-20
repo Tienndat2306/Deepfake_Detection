@@ -1,19 +1,38 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard | Deepfake Detector{% endblock %}
+{% block title %}{% if default_scan_mode == 'deep' %}Deep Scan{% else %}Dashboard{% endif %} | Deepfake Detector{% endblock %}
 
 {% block content %}
-<section class="dashboard">
+<section class="dashboard" data-default-mode="{{ default_scan_mode or 'fast' }}">
     <div class="hero">
         <div>
             <p class="eyebrow">Video Forensics Workspace</p>
             <h1>Deepfake Analysis Lab</h1>
+            <p id="hero-subtitle" class="lede">
+                {% if default_scan_mode == 'deep' %}
+                Deep Scan evaluates 3 temporal clips across the full video for higher stability and per-clip scoring.
+                {% else %}
+                Upload a video to run Fast Scan (1 clip) or switch to Deep Scan (3 clips) for multi-clip forensic analysis.
+                {% endif %}
+            </p>
         </div>
         <div class="status-card">
-            <span class="status-dot"></span>
+            <span id="status-dot" class="status-dot"></span>
             <div>
                 <strong id="system-status">READY</strong>
+                <small id="system-detail">Idle</small>
             </div>
+        </div>
+    </div>
+
+    <div id="session-banner" class="session-banner" hidden>
+        <div>
+            <span class="badge-mode">ARCHIVED SESSION</span>
+            <strong id="session-banner-title">Loading session...</strong>
+        </div>
+        <div class="banner-actions">
+            <a href="{{ url_for('web.archive') }}" class="secondary-button">Back to Archive</a>
+            <a href="{{ url_for('web.dashboard') }}" class="secondary-button">New Scan</a>
         </div>
     </div>
 
@@ -22,18 +41,40 @@
             <div class="panel-head">
                 <div>
                     <h2>INPUT VIDEO</h2>
-                    <p>Supports MP4, AVI, MOV, MKV, WEBM.</p>
+                    <p>Supports MP4, AVI, MOV, MKV, WEBM. Drag &amp; drop or choose a file.</p>
                 </div>
+            </div>
+
+            <div class="mode-selector" role="radiogroup" aria-label="Scan mode">
+                <button
+                    type="button"
+                    class="mode-option {% if default_scan_mode != 'deep' %}active{% endif %}"
+                    data-mode="fast"
+                    aria-pressed="{{ 'true' if default_scan_mode != 'deep' else 'false' }}"
+                >
+                    <span class="mode-title">Fast Scan</span>
+                    <span class="mode-desc">1 clip &middot; 10 frames &middot; Quick check</span>
+                </button>
+                <button
+                    type="button"
+                    class="mode-option {% if default_scan_mode == 'deep' %}active{% endif %}"
+                    data-mode="deep"
+                    aria-pressed="{{ 'true' if default_scan_mode == 'deep' else 'false' }}"
+                >
+                    <span class="mode-title">Deep Scan</span>
+                    <span class="mode-desc">3 clips &middot; Start / Mid / End averaging</span>
+                </button>
             </div>
 
             <form id="analyze-form" class="upload-box">
                 <input id="video-input" name="video" type="file" accept="video/*" hidden>
+                <input id="scan-mode-input" name="scan_mode" type="hidden" value="{{ default_scan_mode or 'fast' }}">
                 <button id="choose-file" type="button" class="file-button">
                     <span>Upload</span>
                 </button>
                 <div class="file-meta">
-                    <p id="file-name">No file chosen</p>
-                    <p id="file-size"></p>
+                    <strong id="file-name">No file chosen</strong>
+                    <small id="file-size">Drop a video here or click Upload</small>
                 </div>
                 <button id="analyze-button" type="submit" class="primary-button" disabled>Analyze</button>
             </form>
@@ -48,8 +89,12 @@
             <div class="panel-head">
                 <div>
                     <h2>RESULT</h2>
+                    <p id="result-subtitle">Select a video and start analysis</p>
                 </div>
-                <span id="verdict-pill" class="pill neutral">WAITING</span>
+                <div class="result-badges">
+                    <span id="result-mode-badge" class="badge-mode" hidden>FAST</span>
+                    <span id="verdict-pill" class="pill neutral">WAITING</span>
+                </div>
             </div>
 
             <div class="score-grid">
@@ -70,11 +115,27 @@
                 </div>
             </div>
 
+            <div id="clip-breakdown" class="clip-breakdown" hidden>
+                <div class="clip-breakdown-head">
+                    <span>MULTI-CLIP BREAKDOWN</span>
+                    <small id="clip-breakdown-note">Averaged across 3 clips</small>
+                </div>
+                <div id="clip-list" class="clip-list"></div>
+            </div>
+
             <dl class="metadata">
+                <div><dt>Scan Mode</dt><dd id="meta-mode">--</dd></div>
                 <div><dt>Frames</dt><dd id="meta-frames">--</dd></div>
                 <div><dt>Resolution</dt><dd id="meta-resolution">--</dd></div>
                 <div><dt>Duration</dt><dd id="meta-duration">--</dd></div>
+                <div><dt>Inference Time</dt><dd id="meta-elapsed">--</dd></div>
+                <div><dt>Device</dt><dd id="meta-device">--</dd></div>
             </dl>
+
+            <div class="result-actions">
+                <button id="export-json-button" type="button" class="secondary-button" disabled>Export JSON</button>
+                <a href="{{ url_for('web.archive') }}" class="secondary-button">Open Archive</a>
+            </div>
         </section>
     </div>
 
@@ -82,6 +143,7 @@
         <div class="panel-head">
             <div>
                 <h2>EXTRACTED KEYFRAMES</h2>
+                <p id="keyframes-subtitle">Representative aligned face crops sampled across the video</p>
             </div>
         </div>
         <div id="keyframes" class="keyframes">
@@ -90,11 +152,15 @@
     </section>
 
     <div id="frame-modal" class="frame-modal" hidden>
-        <button id="frame-modal-close" class="frame-modal-close" type="button" aria-label="Close enlarged frame">x</button>
+        <button id="frame-modal-close" class="frame-modal-close" type="button" aria-label="Close enlarged frame">&times;</button>
         <figure class="frame-modal-content">
             <img id="frame-modal-image" src="" alt="">
             <figcaption id="frame-modal-caption"></figcaption>
         </figure>
     </div>
 </section>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
 {% endblock %}

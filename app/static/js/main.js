@@ -1,17 +1,27 @@
 const form = document.getElementById("analyze-form");
 const input = document.getElementById("video-input");
+const scanModeInput = document.getElementById("scan-mode-input");
+const modeButtons = document.querySelectorAll(".mode-option");
 const chooseButton = document.getElementById("choose-file");
 const analyzeButton = document.getElementById("analyze-button");
+const exportJsonButton = document.getElementById("export-json-button");
 const fileName = document.getElementById("file-name");
 const fileSize = document.getElementById("file-size");
 const preview = document.getElementById("video-preview");
 const emptyPreview = document.getElementById("empty-preview");
 const systemStatus = document.getElementById("system-status");
 const systemDetail = document.getElementById("system-detail");
+const statusDot = document.getElementById("status-dot");
+const heroSubtitle = document.getElementById("hero-subtitle");
+const sessionBanner = document.getElementById("session-banner");
+const sessionBannerTitle = document.getElementById("session-banner-title");
 const frameModal = document.getElementById("frame-modal");
 const frameModalImage = document.getElementById("frame-modal-image");
 const frameModalCaption = document.getElementById("frame-modal-caption");
 const frameModalClose = document.getElementById("frame-modal-close");
+
+let currentResult = null;
+let selectedFile = null;
 
 function formatPercent(value) {
     return `${(Number(value) * 100).toFixed(2)}%`;
@@ -29,9 +39,12 @@ function setText(id, value) {
     if (element) element.textContent = value;
 }
 
-function setStatus(title) {
+function setStatus(title, detail = "", state = "ready") {
     if (systemStatus) systemStatus.textContent = title;
-    if (systemDetail) systemDetail.textContent = ""; 
+    if (systemDetail) systemDetail.textContent = detail;
+    if (statusDot) {
+        statusDot.className = `status-dot status-${state}`;
+    }
 }
 
 function showError(message) {
@@ -40,7 +53,7 @@ function showError(message) {
     const toast = document.createElement("div");
     toast.className = "toast";
     toast.textContent = message;
-    form.insertAdjacentElement("afterend", toast);
+    if (form) form.insertAdjacentElement("afterend", toast);
 }
 
 function clearError() {
@@ -48,16 +61,39 @@ function clearError() {
     if (existing) existing.remove();
 }
 
+function getScanMode() {
+    return scanModeInput && scanModeInput.value === "deep" ? "deep" : "fast";
+}
+
+function setScanMode(mode) {
+    const normalized = mode === "deep" ? "deep" : "fast";
+    if (scanModeInput) scanModeInput.value = normalized;
+    modeButtons.forEach((btn) => {
+        const isActive = btn.dataset.mode === normalized;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+    if (heroSubtitle) {
+        heroSubtitle.textContent =
+            normalized === "deep"
+                ? "Deep Scan evaluates 3 temporal clips across the full video for higher stability and per-clip scoring."
+                : "Upload a video to run Fast Scan (1 clip) or switch to Deep Scan (3 clips) for multi-clip forensic analysis.";
+    }
+}
+
 function setLoading(isLoading) {
-    analyzeButton.disabled = isLoading || !input.files.length;
-    analyzeButton.textContent = isLoading ? "Analyzing..." : "Analyze";
+    if (!analyzeButton) return;
+    analyzeButton.disabled = isLoading || !selectedFile;
+    const modeLabel = getScanMode() === "deep" ? "Deep Scanning (3 clips)..." : "Analyzing...";
+    analyzeButton.textContent = isLoading ? modeLabel : "Analyze";
 }
 
 function openFrameModal(frame) {
     if (!frameModal || !frameModalImage || !frameModalCaption) return;
     frameModalImage.src = frame.thumbnail_url;
     frameModalImage.alt = `Frame ${frame.frame_number}`;
-    frameModalCaption.textContent = `Frame ${frame.frame_number}`;
+    const conf = frame.confidence != null ? ` · Face confidence ${Number(frame.confidence).toFixed(1)}%` : "";
+    frameModalCaption.textContent = `Frame ${frame.frame_number}${conf}`;
     frameModal.hidden = false;
     document.body.classList.add("modal-open");
 }
@@ -69,12 +105,59 @@ function closeFrameModal() {
     document.body.classList.remove("modal-open");
 }
 
+function renderClipBreakdown(clipProbs, scanMode) {
+    const container = document.getElementById("clip-breakdown");
+    const list = document.getElementById("clip-list");
+    const note = document.getElementById("clip-breakdown-note");
+    if (!container || !list) return;
+
+    if (!Array.isArray(clipProbs) || clipProbs.length <= 1) {
+        container.hidden = true;
+        list.innerHTML = "";
+        return;
+    }
+
+    const labels = clipProbs.length === 3 ? ["Clip 1 (Start)", "Clip 2 (Middle)", "Clip 3 (End)"] : [];
+    if (note) {
+        note.textContent = `Averaged across ${clipProbs.length} clips (${scanMode === "deep" ? "Deep Scan" : "Multi-clip"})`;
+    }
+    list.innerHTML = "";
+    clipProbs.forEach((prob, idx) => {
+        const pct = Math.max(0, Math.min(100, Number(prob) * 100));
+        const row = document.createElement("div");
+        row.className = "clip-row";
+
+        const label = document.createElement("span");
+        label.className = "clip-label";
+        label.textContent = labels[idx] || `Clip ${idx + 1}`;
+
+        const bar = document.createElement("div");
+        bar.className = "clip-bar";
+        const fill = document.createElement("span");
+        fill.style.width = `${pct.toFixed(1)}%`;
+        fill.className = pct >= 50 ? "is-fake" : "is-real";
+        bar.appendChild(fill);
+
+        const score = document.createElement("strong");
+        score.className = "clip-score";
+        score.textContent = `${pct.toFixed(1)}%`;
+
+        row.append(label, bar, score);
+        list.appendChild(row);
+    });
+    container.hidden = false;
+}
+
 function updateResult(result) {
-    const verdict = result.verdict;
-    const fakeProbability = Number(result.fake_probability);
-    const realProbability = Number(result.real_probability);
-    const confidence = Number(result.confidence);
+    currentResult = result;
+    const verdict = result.verdict || "Unknown";
+    const fakeProbability = Number(result.fake_probability || 0);
+    const realProbability = Number(result.real_probability ?? 1 - fakeProbability);
+    const confidence = Number(result.confidence || 0);
     const meta = result.metadata || {};
+    const scanMode = result.scan_mode || meta.scan_mode || "fast";
+    const numClips = Number(result.num_clips || meta.num_clips || 1);
+    const modeLabel = scanMode === "deep" ? `Deep Scan (${numClips} clips)` : `Fast Scan (${numClips} clip)`;
 
     setText("result-subtitle", `Session ${result.session_id}`);
     setText("fake-score", formatPercent(fakeProbability));
@@ -82,7 +165,17 @@ function updateResult(result) {
     setText("confidence-score", formatPercent(confidence));
 
     const fakeMeter = document.getElementById("fake-meter");
-    if (fakeMeter) fakeMeter.style.width = `${Math.round(fakeProbability * 100)}%`;
+    if (fakeMeter) {
+        fakeMeter.style.width = `${Math.round(fakeProbability * 100)}%`;
+        fakeMeter.className = fakeProbability >= 0.5 ? "meter-fake" : "meter-real";
+    }
+
+    const modeBadge = document.getElementById("result-mode-badge");
+    if (modeBadge) {
+        modeBadge.textContent = scanMode === "deep" ? `DEEP · ${numClips} CLIPS` : "FAST · 1 CLIP";
+        modeBadge.className = `badge-mode mode-${scanMode}`;
+        modeBadge.hidden = false;
+    }
 
     const pill = document.getElementById("verdict-pill");
     if (pill) {
@@ -90,9 +183,18 @@ function updateResult(result) {
         pill.className = `pill ${verdict.toLowerCase()}`;
     }
 
+    renderClipBreakdown(result.clip_probabilities, scanMode);
+
+    setText("meta-mode", modeLabel);
     setText("meta-frames", meta.total_frames ?? "--");
     setText("meta-resolution", meta.width && meta.height ? `${meta.width} x ${meta.height}` : "--");
     setText("meta-duration", meta.duration_seconds ? `${Number(meta.duration_seconds).toFixed(2)}s` : "--");
+    setText("meta-elapsed", meta.elapsed_seconds != null ? `${Number(meta.elapsed_seconds).toFixed(2)}s` : "--");
+    setText("meta-device", meta.device ? String(meta.device).toUpperCase() : "--");
+
+    if (exportJsonButton) {
+        exportJsonButton.disabled = false;
+    }
 
     const frames = document.getElementById("keyframes");
     if (!frames) return;
@@ -101,6 +203,11 @@ function updateResult(result) {
         frames.innerHTML = '<div class="empty-frames">No keyframes extracted!</div>';
         return;
     }
+
+    setText(
+        "keyframes-subtitle",
+        `${result.keyframes.length} representative aligned face crops (${meta.faces_detected || result.keyframes.length} detected)`
+    );
 
     result.keyframes.forEach((frame) => {
         const item = document.createElement("article");
@@ -120,14 +227,84 @@ function updateResult(result) {
         const footer = document.createElement("footer");
         const frameNumber = document.createElement("span");
         frameNumber.textContent = `Frame ${frame.frame_number}`;
-        const confidence = document.createElement("span");
-        confidence.textContent = `${Number(frame.confidence || 0).toFixed(1)}%`;
-        footer.append(frameNumber, confidence);
+        const confSpan = document.createElement("span");
+        confSpan.textContent = `${Number(frame.confidence || 0).toFixed(1)}%`;
+        footer.append(frameNumber, confSpan);
 
         item.append(button, footer);
         frames.appendChild(item);
     });
 }
+
+function selectVideoFile(file) {
+    if (!file) return;
+    clearError();
+    selectedFile = file;
+    if (sessionBanner) sessionBanner.hidden = true;
+    if (fileName) fileName.textContent = file.name;
+    if (fileSize) fileSize.textContent = formatBytes(file.size);
+    if (analyzeButton) analyzeButton.disabled = false;
+
+    const url = URL.createObjectURL(file);
+    if (preview) {
+        preview.src = url;
+        preview.style.display = "block";
+    }
+    if (emptyPreview) {
+        emptyPreview.style.display = "none";
+    }
+}
+
+async function loadArchivedSession(sessionId) {
+    try {
+        setStatus("LOADING", `Session ${sessionId}`, "running");
+        const response = await fetch(`/api/session/${encodeURIComponent(sessionId)}`);
+        const payload = await response.json();
+        if (!response.ok || !payload.ok) {
+            throw new Error(payload.error || "Session not found.");
+        }
+        const result = payload.result;
+        const meta = result.metadata || {};
+        const displayName = meta.original_filename || meta.filename || result.session_id;
+
+        setScanMode(result.scan_mode || "fast");
+        updateResult(result);
+
+        if (fileName) fileName.textContent = displayName;
+        if (fileSize) fileSize.textContent = `Archived session · ${result.session_id}`;
+
+        if (result.video_url && preview) {
+            preview.src = result.video_url;
+            preview.style.display = "block";
+            if (emptyPreview) emptyPreview.style.display = "none";
+        }
+        if (sessionBanner && sessionBannerTitle) {
+            sessionBannerTitle.textContent = `${displayName} (${result.session_id})`;
+            sessionBanner.hidden = false;
+        }
+        setStatus("ARCHIVED", `Loaded ${result.session_id}`, "ready");
+    } catch (error) {
+        showError(error.message);
+        setStatus("ERROR", error.message, "error");
+    }
+}
+
+async function fetchHealth() {
+    try {
+        const res = await fetch("/api/health");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.ok && systemStatus && systemStatus.textContent === "READY") {
+            setStatus("READY", `Device: ${String(data.device || "cpu").toUpperCase()}`, "ready");
+        }
+    } catch {
+        // Ignore transient health check failures
+    }
+}
+
+modeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => setScanMode(btn.dataset.mode));
+});
 
 if (frameModalClose) {
     frameModalClose.addEventListener("click", closeFrameModal);
@@ -151,32 +328,51 @@ if (chooseButton && input) {
 
 if (input) {
     input.addEventListener("change", () => {
-        clearError();
-        const file = input.files[0];
-        if (!file) return;
-        fileName.textContent = file.name;
-        fileSize.textContent = formatBytes(file.size);
-        analyzeButton.disabled = false;
-
-        const url = URL.createObjectURL(file);
-        preview.src = url;
-        preview.style.display = "block";
-        emptyPreview.style.display = "none";
+        if (input.files && input.files[0]) {
+            selectVideoFile(input.files[0]);
+        }
     });
 }
 
 if (form) {
+    ["dragenter", "dragover"].forEach((evtName) => {
+        form.addEventListener(evtName, (event) => {
+            event.preventDefault();
+            form.classList.add("is-dragging");
+        });
+    });
+
+    ["dragleave", "drop"].forEach((evtName) => {
+        form.addEventListener(evtName, (event) => {
+            event.preventDefault();
+            form.classList.remove("is-dragging");
+        });
+    });
+
+    form.addEventListener("drop", (event) => {
+        const dropped = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+        if (dropped) {
+            selectVideoFile(dropped);
+        }
+    });
+
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
         clearError();
-        if (!input.files.length) return;
+        if (!selectedFile) return;
 
+        const mode = getScanMode();
         const data = new FormData();
-        data.append("video", input.files[0]);
+        data.append("video", selectedFile);
+        data.append("scan_mode", mode);
 
         try {
             setLoading(true);
-            setStatus("RUNNING"); 
+            setStatus(
+                "RUNNING",
+                mode === "deep" ? "Deep Scan (3 clips) in progress..." : "Fast Scan (1 clip) in progress...",
+                "running"
+            );
             const response = await fetch("/api/analyze", {
                 method: "POST",
                 body: data,
@@ -186,12 +382,36 @@ if (form) {
                 throw new Error(payload.error || "Failed to analyze video.");
             }
             updateResult(payload.result);
-            setStatus("DONE"); 
+            const elapsed = payload.result.metadata && payload.result.metadata.elapsed_seconds;
+            setStatus("DONE", elapsed != null ? `Completed in ${Number(elapsed).toFixed(2)}s` : "Completed", "ready");
         } catch (error) {
             showError(error.message);
-            setStatus("ERROR"); 
+            setStatus("ERROR", "Analysis failed", "error");
         } finally {
             setLoading(false);
         }
     });
+}
+
+if (exportJsonButton) {
+    exportJsonButton.addEventListener("click", () => {
+        if (!currentResult) return;
+        const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `deepfake_report_${currentResult.session_id || "result"}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    });
+}
+
+const params = new URLSearchParams(window.location.search);
+const requestedSession = params.get("session");
+if (requestedSession) {
+    loadArchivedSession(requestedSession);
+} else {
+    fetchHealth();
 }
